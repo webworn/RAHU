@@ -43,6 +43,13 @@ CLI (stable contract — agents call these via Bash)
   stats
   reindex                    - compute embeddings for rows still missing one
   doctor                    - first-run preflight: checks python3/uvx/OAuth env/store
+  accounts add NAME EMAIL [--adopt] | list | remove NAME | resolve [TOKEN]
+
+Multi-account mode (on once any account is registered in ~/.rahu/accounts.json): each
+Google account gets its own profile at ~/.rahu/accounts/<name>/memory.db, and every data
+command above MUST say which one with `--account NAME|EMAIL` (before or after the
+subcommand). Without it the call is refused (exit 2) — never guessed — so one account's
+team can't read or write another's profile.
 
 `recall` is the hot path: returns compact JSON the agent drops straight into
 context. `--max-chars` hard-caps the payload so a recall can never blow a budget.
@@ -61,13 +68,15 @@ All writes are idempotent on (kind,key): re-adding the same key UPDATES the fact
 import argparse
 import json
 import os
+import re
 import sqlite3
 import sys
 import time
 from pathlib import Path
+from urllib.parse import quote
 
-def _db_path():
-    """Where the learned profile lives.
+def _default_db_path():
+    """Where the single-account learned profile lives.
 
     NOT inside the repo clone: the profile is expensive to build (/learn reads your
     real mail) and must survive a re-clone, a moved folder, or `git clean -xdf`.
@@ -75,6 +84,167 @@ def _db_path():
     """
     env = os.environ.get("RAHU_MEMORY_DB")
     return Path(env).expanduser() if env else Path.home() / ".rahu" / "memory.db"
+
+
+# Set by main() from --account; wins over RAHU_MEMORY_DB so one account can never read
+# another's (or the single-account) profile.
+_ACTIVE_DB = None
+
+
+def _db_path():
+    return _ACTIVE_DB or _default_db_path()
+
+
+# --------------------------------------------------------------------------- #
+# accounts (multi-account mode) — one isolated profile per Google account.
+# Mode is "multi" exactly when the registry file exists; the account-guard hook keys
+# off that file too, so it is deleted when the last account is removed.
+# --------------------------------------------------------------------------- #
+
+ACCOUNT_NAME_RE = re.compile(r"^[a-z0-9-]{1,32}$")
+EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+DATA_CMDS = ("add", "recall", "list", "forget", "stats", "reindex")
+
+
+def _rahu_home():
+    return Path.home() / ".rahu"
+
+
+def _registry_path():
+    return _rahu_home() / "accounts.json"
+
+
+def _account_db(name):
+    return _rahu_home() / "accounts" / name / "memory.db"
+
+
+def _load_accounts():
+    p = _registry_path()
+    return json.loads(p.read_text()) if p.exists() else {}
+
+
+def _save_accounts(accts):
+    p = _registry_path()
+    if not accts:
+        p.unlink(missing_ok=True)
+        return
+    p.parent.mkdir(parents=True, exist_ok=True)
+    tmp = p.with_suffix(".tmp")
+    tmp.write_text(json.dumps(accts, indent=2))
+    os.replace(tmp, p)  # atomic: a crash never leaves a half-written registry
+
+
+def _find_account(token, accts):
+    """name exact, or email case-insensitive → (name, email) | None."""
+    if token in accts:
+        return token, accts[token]
+    for n, e in accts.items():
+        if e.lower() == (token or "").lower():
+            return n, e
+    return None
+
+
+def _die(msg):
+    print(msg, file=sys.stderr)
+    sys.exit(2)
+
+
+def _creds_dir():
+    for v in ("WORKSPACE_MCP_CREDENTIALS_DIR", "GOOGLE_MCP_CREDENTIALS_DIR"):
+        if os.environ.get(v):
+            return Path(os.environ[v]).expanduser()
+    return Path.home() / ".google_workspace_mcp" / "credentials"
+
+
+def _signed_in(email):
+    # Same filename rule as workspace-mcp 1.22.0 auth/credential_store.py.
+    return (_creds_dir() / f"{quote(email, safe='@._-')}.json").exists()
+
+
+def _fact_count(db):
+    if not db.exists():
+        return 0
+    with sqlite3.connect(db) as c:
+        try:
+            return c.execute("SELECT COUNT(*) FROM facts").fetchone()[0]
+        except sqlite3.OperationalError:
+            return 0
+
+
+def _team_block(name, email):
+    """The TEAM header every agent task in this account's run starts with (spec §3).
+    Workflows build the same text in JS; keep the two in step."""
+    return "\n".join([
+        f"TEAM {name} — Google account {email}",
+        f'- Pass user_google_email="{email}" on EVERY mcp__google-workspace__ call.',
+        "- Use ONLY mcp__google-workspace__ tools. Never the claude_ai Gmail / Google_Calendar / "
+        "Google_Drive tools — they are connected to a different account.",
+        f"- Every memory call: python3 .claude/memory/store.py --account {name} <cmd> …",
+        "- Never read, label, draft, or write anything in another account.",
+    ])
+
+
+def cmd_accounts(a):
+    accts = _load_accounts()
+    names = ", ".join(accts) or "none"
+
+    if a.action == "add":
+        name, email = a.name, a.email
+        if name == "all" or not ACCOUNT_NAME_RE.match(name):
+            _die(f"bad account name {name!r}: use 1-32 of a-z 0-9 - ('all' is reserved)")
+        if not EMAIL_RE.match(email):
+            _die(f"bad email {email!r}")
+        if name in accts:
+            _die(f"account {name!r} already registered ({accts[name]})")
+        if _find_account(email, accts):
+            _die(f"{email} is already registered as {_find_account(email, accts)[0]!r}")
+        db = _account_db(name)
+        if a.adopt:
+            src = _default_db_path()
+            if not src.exists():
+                _die(f"nothing to adopt: no single-account profile at {src}")
+            if db.exists():
+                _die(f"account {name!r} already has a profile at {db}; refusing to overwrite it")
+            db.parent.mkdir(parents=True, exist_ok=True)
+            # sqlite backup, not a file copy: it carries un-checkpointed WAL writes too.
+            with sqlite3.connect(src) as s, sqlite3.connect(db) as d:
+                s.backup(d)
+        accts[name] = email
+        _save_accounts(accts)
+        print(json.dumps({"ok": True, "name": name, "email": email, "db": str(db),
+                          "adopted": bool(a.adopt)}))
+
+    elif a.action == "list":
+        print(json.dumps({"accounts": [
+            {"name": n, "email": e, "facts": _fact_count(_account_db(n)), "signed_in": _signed_in(e)}
+            for n, e in accts.items()]}))
+
+    elif a.action == "remove":
+        if a.name not in accts:
+            _die(f"no account {a.name!r} (registered: {names})")
+        del accts[a.name]
+        _save_accounts(accts)
+        print(json.dumps({"ok": True, "kept_db": str(_account_db(a.name))}))
+
+    elif a.action == "resolve":
+        # Commands pass the first token of their arguments. It may be an account, 'all',
+        # or just the command's own argument (a window like '1d') — `consumed` says which.
+        tok = (a.token or "").strip()
+        if not accts:
+            print(json.dumps({"mode": "single", "accounts": [], "consumed": False}))
+            return
+        def entry(n):
+            return {"name": n, "email": accts[n], "team": _team_block(n, accts[n])}
+        if tok == "all":
+            picked, consumed = list(accts), True
+        elif _find_account(tok, accts):
+            picked, consumed = [_find_account(tok, accts)[0]], True
+        elif len(accts) == 1:
+            picked, consumed = list(accts), False
+        else:
+            _die(f"which account? Start the command with one of: {names} (or 'all')")
+        print(json.dumps({"mode": "multi", "accounts": [entry(n) for n in picked],
+                          "consumed": consumed}))
 
 
 # Resolved LAZILY (via _db_path()) on every _conn()/main() call, NOT frozen at import:
@@ -86,7 +256,7 @@ _LEGACY_DB = Path(__file__).with_name("memory.db")  # pre-2026-07 location, insi
 def _migrate_legacy():
     """One-time lift of a profile from the old in-clone location. Sidecars included —
     WAL's -wal/-shm hold real data, so moving only the .db can lose recent writes."""
-    db = _db_path()
+    db = _default_db_path()
     if db.exists() or not _LEGACY_DB.exists():
         return
     import shutil
@@ -378,23 +548,44 @@ def cmd_doctor(a):
 
     print("RAHU doctor\n")
 
+    accts = _load_accounts()
+    multi = bool(accts)
     db = _db_path()
     print("Core (always required)")
     chk(sys.version_info >= (3, 8), f"python3 {sys.version.split()[0]}",
         "RAHU needs Python 3.8+", core_blockers)
-    try:
-        with _conn() as c:
-            c.execute("SELECT 1")
-            n = c.execute("SELECT COUNT(*) FROM facts").fetchone()[0]
-        store_ok = True
-    except Exception as e:
-        store_ok, n = False, 0
-        chk(False, "memory store writable", f"{e} — check permissions on {db.parent}",
-            core_blockers)
-    if store_ok:
-        chk(True, f"memory store writable ({db})")
-    chk(n > 0, f"learned profile ({n} facts)",
-        "run /learn first — it builds your profile from your OWN Gmail")
+    if multi and not a.account:
+        # Don't open (and so create) a single-account DB in multi-account mode.
+        home = _rahu_home()
+        chk(os.access(home, os.W_OK), f"memory home writable ({home})",
+            f"check permissions on {home}", core_blockers)
+        n = sum(_fact_count(_account_db(x)) for x in accts)
+    else:
+        try:
+            with _conn() as c:
+                c.execute("SELECT 1")
+                n = c.execute("SELECT COUNT(*) FROM facts").fetchone()[0]
+            store_ok = True
+        except Exception as e:
+            store_ok, n = False, 0
+            chk(False, "memory store writable", f"{e} — check permissions on {db.parent}",
+                core_blockers)
+        if store_ok:
+            chk(True, f"memory store writable ({db})")
+        if not multi:
+            chk(n > 0, f"learned profile ({n} facts)",
+                "run /learn first — it builds your profile from your OWN Gmail")
+
+    if multi:
+        print("\nAccounts (multi-account mode — one isolated team per account)")
+        for name in ([a.account] if a.account else list(accts)):
+            email = accts[name]
+            signed = _signed_in(email)
+            facts = _fact_count(_account_db(name))
+            chk(signed, f"{name} <{email}> — {'signed in' if signed else 'not signed in'}",
+                f"run /accounts signin {name} — and sign in as {email} in the browser",
+                workspace_gaps)
+            chk(facts > 0, f"{name} learned profile ({facts} facts)", f"run /learn {name}")
 
     print("\nFull Google Workspace path (.mcp.json — Gmail+Calendar+Tasks+Drive+Docs)")
     # Two ways to connect Google — this section only checks the self-hosted one:
@@ -407,15 +598,23 @@ def cmd_doctor(a):
     chk(bool(uvx), f"uvx {'→ ' + uvx if uvx else 'NOT FOUND'}",
         "install uv (it provides uvx):  curl -LsSf https://astral.sh/uv/install.sh | sh",
         workspace_gaps)
-    for v in ("GOOGLE_OAUTH_CLIENT_ID", "GOOGLE_OAUTH_CLIENT_SECRET", "USER_GOOGLE_EMAIL"):
+    env_vars = ("GOOGLE_OAUTH_CLIENT_ID", "GOOGLE_OAUTH_CLIENT_SECRET") + (() if multi else ("USER_GOOGLE_EMAIL",))
+    for v in env_vars:
         chk(bool(os.environ.get(v)), f"${v}",
             f"export {v}=...   (Google Cloud Console → Credentials → OAuth desktop client)",
             workspace_gaps)
+    if multi:
+        chk(not os.environ.get("USER_GOOGLE_EMAIL"), "$USER_GOOGLE_EMAIL unset (multi-account)",
+            "unset it — it is a silent default account, so a Google call that forgets "
+            "user_google_email would land in that inbox instead of failing",
+            workspace_gaps)
     # Can't be checked locally — Google exposes no API for a client's publishing status —
     # so warn unconditionally: a Testing-status client expires tokens every 7 days.
-    print("  · consent screen must be PUBLISHED (Production) or Internal — a client left in")
-    print("    Testing status expires its tokens 7 days after consent (weekly re-login,")
-    print("    surfaces as `invalid_grant`). Unverified Production is fine for a personal client.")
+    print("  · consent screen must be PUBLISHED (Production) — a client left in Testing status")
+    print("    expires its tokens 7 days after consent (weekly re-login, surfaces as")
+    print("    `invalid_grant`). Unverified Production is fine for a personal client.")
+    print("  · user type: External lets ANY Google account sign in (personal Gmail or any")
+    print("    company domain). Internal admits only accounts on that one Workspace domain.")
 
     print("\nSafety")
     settings = Path(__file__).resolve().parents[1] / "settings.json"
@@ -423,6 +622,10 @@ def cmd_doctor(a):
         "the send-latch lives in settings.example.json and is INERT until you copy it:\n"
         "        cp .claude/settings.example.json .claude/settings.json\n"
         "      Until then nothing in RAHU blocks a send — only Claude Code's own prompting.")
+    if multi:
+        guarded = settings.exists() and "account-guard" in settings.read_text()
+        chk(guarded, "account-guard registered (blocks the single-account claude.ai connectors)",
+            "copy settings.example.json again (or merge its account-guard hook) into settings.json")
 
     print("\nOptional")
     print(f"  · semantic recall: {'available' if _semantic_available() else 'off — keyword fallback (fine, and faster per call)'}")
@@ -439,40 +642,76 @@ def cmd_doctor(a):
         print("  → run /mcp and pick the hosted Gmail connector — zero setup, but")
         print("    labeling + drafting only (no Tasks/Docs).")
     elif n == 0:
-        print("Environment is ready. Next: run /learn, then /label.")
+        nxt = "/learn <account>, then /label <account>" if multi else "/learn, then /label"
+        print(f"Environment is ready. Next: run {nxt}.")
     else:
         print("All good — you're ready. Try /label dry-run.")
     sys.exit(1 if core_blockers else 0)
 
 
 def main():
+    global _ACTIVE_DB
+    # --account is accepted before OR after the subcommand (agents write both). The
+    # subparser copy uses SUPPRESS so it can't overwrite a value given up front.
+    acct = argparse.ArgumentParser(add_help=False)
+    acct.add_argument("--account", default=argparse.SUPPRESS,
+                      help="account name or email (required once accounts are registered)")
+
     p = argparse.ArgumentParser(prog="memory")
+    p.add_argument("--account", help="account name or email (required once accounts are registered)")
     sub = p.add_subparsers(dest="cmd", required=True)
 
-    a = sub.add_parser("add"); a.add_argument("--kind", required=True)
+    a = sub.add_parser("add", parents=[acct]); a.add_argument("--kind", required=True)
     a.add_argument("--key", required=True); a.add_argument("--text", required=True)
     a.add_argument("--source"); a.add_argument("--weight", type=float, default=1.0)
     a.set_defaults(fn=cmd_add)
 
-    r = sub.add_parser("recall"); r.add_argument("--kind"); r.add_argument("--query")
+    r = sub.add_parser("recall", parents=[acct]); r.add_argument("--kind"); r.add_argument("--query")
     r.add_argument("--key"); r.add_argument("--k", type=int, default=6)
     r.add_argument("--max-chars", type=int, default=1200, dest="max_chars")
     r.set_defaults(fn=cmd_recall)
 
-    l = sub.add_parser("list"); l.add_argument("--kind"); l.add_argument("--limit", type=int, default=50)
+    l = sub.add_parser("list", parents=[acct]); l.add_argument("--kind")
+    l.add_argument("--limit", type=int, default=50)
     l.set_defaults(fn=cmd_list)
 
-    f = sub.add_parser("forget"); f.add_argument("--id", type=int)
+    f = sub.add_parser("forget", parents=[acct]); f.add_argument("--id", type=int)
     f.add_argument("--kind"); f.add_argument("--key"); f.set_defaults(fn=cmd_forget)
 
-    s = sub.add_parser("stats"); s.set_defaults(fn=cmd_stats)
+    s = sub.add_parser("stats", parents=[acct]); s.set_defaults(fn=cmd_stats)
 
-    ri = sub.add_parser("reindex"); ri.set_defaults(fn=cmd_reindex)
+    ri = sub.add_parser("reindex", parents=[acct]); ri.set_defaults(fn=cmd_reindex)
 
-    d = sub.add_parser("doctor"); d.set_defaults(fn=cmd_doctor)
+    d = sub.add_parser("doctor", parents=[acct]); d.set_defaults(fn=cmd_doctor)
+
+    ac = sub.add_parser("accounts", help="register / list / remove / resolve Google accounts")
+    acs = ac.add_subparsers(dest="action", required=True)
+    x = acs.add_parser("add"); x.add_argument("name"); x.add_argument("email")
+    x.add_argument("--adopt", action="store_true",
+                   help="copy the existing single-account profile into this account")
+    x = acs.add_parser("list")
+    x = acs.add_parser("remove"); x.add_argument("name")
+    x = acs.add_parser("resolve"); x.add_argument("token", nargs="?", default="")
+    ac.set_defaults(fn=cmd_accounts)
 
     args = p.parse_args()
     _migrate_legacy()  # before any _conn(), or an empty new DB would mask the old one
+
+    # Scope to one account. Fail closed: once any account is registered, a data command
+    # that doesn't say which account it is for is refused rather than guessed.
+    if args.cmd in DATA_CMDS or args.cmd == "doctor":
+        accts = _load_accounts()
+        if args.account:
+            if not accts:
+                _die(f"--account {args.account}: no accounts registered (single-account mode). "
+                     "Add one with: store.py accounts add <name> <email>")
+            hit = _find_account(args.account, accts)
+            if not hit:
+                _die(f"unknown account {args.account!r} (registered: {', '.join(accts)})")
+            args.account = hit[0]
+            _ACTIVE_DB = _account_db(hit[0])
+        elif accts and args.cmd != "doctor":
+            _die(f"multi-account mode: pass --account (one of: {', '.join(accts)})")
     args.fn(args)
 
 
