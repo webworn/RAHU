@@ -81,6 +81,8 @@ def test_account_flag_either_position(home):
 def test_resolve(home):
     p = json.loads(ok(run(home, "accounts", "resolve", "1d")).stdout)
     assert p == {"mode": "single", "accounts": [], "consumed": False}, p
+    p = json.loads(ok(run(home, "accounts", "resolve", "all")).stdout)
+    assert p == {"mode": "single", "accounts": [], "consumed": True}, p
 
     ok(run(home, "accounts", "add", "work", "me@work.example"))
     p = json.loads(ok(run(home, "accounts", "resolve", "1d")).stdout)

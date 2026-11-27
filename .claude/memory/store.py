@@ -231,7 +231,8 @@ def cmd_accounts(a):
         # or just the command's own argument (a window like '1d') — `consumed` says which.
         tok = (a.token or "").strip()
         if not accts:
-            print(json.dumps({"mode": "single", "accounts": [], "consumed": False}))
+            # 'all' still means "every account" — here that's the one single profile.
+            print(json.dumps({"mode": "single", "accounts": [], "consumed": tok == "all"}))
             return
         def entry(n):
             return {"name": n, "email": accts[n], "team": _team_block(n, accts[n])}

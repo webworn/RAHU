@@ -7,7 +7,7 @@ argument-hint: "[account|all]"
 
 First run `python3 .claude/memory/store.py accounts resolve "<first token of $ARGUMENTS>"`.
 - Exit code 2 → show its message and stop.
-- `"mode":"single"` → ignore this section and continue below exactly as written.
+- `"mode":"single"` → if `"consumed":true`, drop that first token; otherwise continue below exactly as written.
 - `"mode":"multi"` → if `"consumed":true`, drop that first token from `$ARGUMENTS`. Then run
   everything below once per entry in `accounts` — one account after another, never mixed:
   put `--account <name>` right after `store.py` in every command below.
