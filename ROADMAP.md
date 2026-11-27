@@ -23,6 +23,19 @@ event), `search_docs`/`modify_doc_text` (real briefing-Doc dedup). All now grant
 Also discovered: hosted Gmail has **no send tool** (draft-only by construction) and no
 Tasks connector (action items fall back to a Doc checklist or draft on that path).
 
+## ✅ Shipped (2026-11-27) — multi-account teams
+
+- **One RAHU, many Google accounts** — personal Gmail and business, any domain, one
+  External + Published OAuth client, no Workspace needed. `/accounts add|list|remove|signin`.
+- **A team per account** — own memory file per account; `store.py` refuses unscoped calls
+  once accounts exist; commands take the account first (`all` = each in turn, never mixed).
+- **Team protocol** — workflows open every agent task with a TEAM block (account email +
+  `--account`), tag logs/results `[name]`; agents still never message each other.
+- **Guards** — `USER_GOOGLE_EMAIL` optional (unset = no silent default account); the
+  account-guard hook denies the single-account claude.ai connectors in multi-account mode.
+- Tests: `tests/test_accounts.py`, `tests/test_team_workflows.mjs`. Not yet run against
+  real inboxes — fold into the live end-to-end item below.
+
 ## ✅ Shipped (2026-07-22 performance batch, 13 units)
 
 - **Dual-connector rewire** — all agents, permissions, and skills wired for both the

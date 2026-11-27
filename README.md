@@ -38,16 +38,18 @@ curl -LsSf https://astral.sh/uv/install.sh | sh     # Windows: irm https://astra
 # 2. Your own Google OAuth *desktop* client — a self-hosted server acts as you.
 export GOOGLE_OAUTH_CLIENT_ID=...       # Google Cloud Console → APIs & Services → Credentials
 export GOOGLE_OAUTH_CLIENT_SECRET=...
-export USER_GOOGLE_EMAIL=you@your-domain.com
+export USER_GOOGLE_EMAIL=you@your-domain.com        # one account only — leave UNSET for several (below)
 export WORKSPACE_MCP_DEFAULT_TIMEZONE=Asia/Kolkata   # optional, defaults to UTC
 ```
 
 > **Publish the OAuth consent screen, or you'll re-login every week.** A client left in
 > *Testing* status expires its tokens 7 days after consent (Google's rule for any app
 > requesting Gmail/Calendar/Drive scopes). On the consent screen click **Publish app** →
-> Production — unverified is fine, it's your own personal client. On a Workspace domain,
-> pick the **Internal** user type instead: no Testing mode, no expiry. If RAHU suddenly
-> fails with `invalid_grant`, this is almost always why.
+> Production — unverified is fine, it's your own personal client. Use the **External**
+> user type: it lets any Google account sign in — personal Gmail or any company domain —
+> and needs no Google Workspace subscription. (*Internal* skips Testing mode but admits
+> only accounts on that one Workspace domain.) If RAHU suddenly fails with
+> `invalid_grant`, this is almost always why.
 
 This adds real Google Tasks, in-place Doc updates, and (always ask-gated) send.
 Every agent is wired for **both** families — see `TOOLNAMES.md`, the verified source of
@@ -69,10 +71,42 @@ That's the whole setup. Everything below is optional.
 
 ---
 
+## More than one Google account
+
+Run personal Gmail and work accounts (any domain, mixed freely) from one RAHU. Each
+account gets its **own team** — its own learned labels, labeling rules, writing voice,
+contacts, deals and memory (`~/.rahu/accounts/<name>/memory.db`) — and nothing is ever
+shared between accounts. Self-hosted path (Path B) only: the claude.ai connectors hold
+one account each, so RAHU blocks them once you add an account.
+
+1. Use one OAuth client for all of them: **External** user type, **Published**. No
+   Google Workspace needed. **Leave `USER_GOOGLE_EMAIL` unset** — then any Google call
+   that forgets its account fails instead of landing in a default inbox.
+2. Add each account (a normal Google sign-in in the browser — pick that exact account):
+   ```
+   /accounts add work you@company.com
+   /accounts add personal you@gmail.com      # add --adopt to the first one to keep your current profile
+   ```
+3. Teach each team its own inbox, then use any command with the account first:
+   ```
+   /learn work          /learn personal
+   /label work 1d       /briefing personal       /catchup all      ← all = each account separately, in turn
+   /loop --interval 10m /label all 15m
+   ```
+
+With two or more accounts, a command that doesn't name one stops and asks — RAHU never
+guesses. `/accounts list` shows who's signed in; `/accounts signin <name>` re-does a
+login. A company account whose admin blocks unverified apps needs that admin to allow
+your OAuth client ID. Inside a team, agents never talk to each other directly — the
+workflow hands work between them (design: `docs/superpowers/specs/2026-11-27-multi-account-teams-design.md`).
+
+---
+
 ## What you can say
 
 | Type this | What happens |
 |---|---|
+| `/accounts` | Add / list / remove Google accounts — each gets its own isolated team (see above) |
 | `/doctor` | Preflight — checks `uvx`, OAuth vars, python3, settings, and your memory store |
 | `/learn` | Learns your labels, tagging rules, and writing voice from your own Gmail (run once, refresh monthly) |
 | `/label` | Auto-applies **your** labels to new mail, silently. `/label dry-run` previews without changing anything |
@@ -117,11 +151,11 @@ query itself, each pass reads only genuinely-new mail instead of re-fetching the
 ## What's inside `.claude/`
 
 ```
-commands/    what you type   (/learn /label /catchup /briefing /prep /memo /autopilot /recalibrate /stats /doctor)
+commands/    what you type   (/accounts /learn /label /catchup /briefing /prep /memo /autopilot /recalibrate /stats /doctor)
 agents/      the specialists (inbox-triage, voice-drafter, briefing-writer, … model-routed, dual-connector)
 skills/      the "how" for each capability
 workflows/   multi-step orchestration (briefing, catch-up, autopilot, learn, recalibrate)
-hooks/       session memory digest + the send-safety guard
+hooks/       session memory digest, the send-safety guard, the multi-account guard
 memory/      store.py — your local, private learning store
 ```
 Plus `TOOLNAMES.md` (the verified tool-name table — never guess a name) and
