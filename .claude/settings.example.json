@@ -78,6 +78,13 @@
         "hooks": [
           { "type": "command", "command": "bash .claude/hooks/pre-send-guard.sh" }
         ]
+      },
+      {
+        "$comment": "Multi-account isolation latch. The claude.ai-hosted Google connectors are each signed in to ONE account and take no account parameter, so once you register accounts (~/.rahu/accounts.json exists) this DENIES every call to them — teams must use mcp__google-workspace__ tools with user_google_email. With no accounts registered it makes no decision (normal permissioning). JS RegExp: no (?i).",
+        "matcher": "^mcp__claude_ai_(Gmail|Google_Calendar|Google_Drive)__",
+        "hooks": [
+          { "type": "command", "command": "bash .claude/hooks/account-guard.sh" }
+        ]
       }
     ]
   }

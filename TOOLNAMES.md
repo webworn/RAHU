@@ -49,6 +49,7 @@ which only exist on one side).
 | Doc create | `create_doc` | Google_Drive: `create_file` |
 | Doc read | `get_doc_content` | Google_Drive: `read_file_content`, `download_file_content` |
 | Doc update in place | `modify_doc_text` | — none on hosted (create-only) |
+| Sign in an account | `start_google_auth` (args `service_name` — display label only, one sign-in grants every enabled service — and `user_google_email`) | — (hosted: sign in via `/mcp`, one account per connector) |
 | Docs/Drive search | `search_docs`, `search_drive_files` | Google_Drive: `search_files` (also: `list_recent_files`, `get_file_metadata`) |
 
 Sources: `workspace-mcp` column source-verified from the pinned `1.22.0`
