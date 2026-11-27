@@ -8,6 +8,26 @@ export const meta = {
   ],
 }
 
+// ---- Team binding (multi-account) — one account per run. See design §3–4:
+// docs/superpowers/specs/2026-11-27-multi-account-teams-design.md. The command passes
+// args.account = {name, email}; with no account this workflow runs exactly as before.
+// Every agent task opens with the TEAM block, every memory command is --account-scoped
+// (store.py refuses unscoped ones in multi-account mode), and logs + the return value are
+// tagged. Inlined per workflow (the DSL has no imports); store.py _team_block() is its twin.
+const ACCOUNT = (args && args.account) || null
+if (ACCOUNT && !(ACCOUNT.name && ACCOUNT.email)) throw new Error('args.account needs {name, email}')
+const TEAM = ACCOUNT ? [
+  `TEAM ${ACCOUNT.name} — Google account ${ACCOUNT.email}`,
+  `- Pass user_google_email="${ACCOUNT.email}" on EVERY mcp__google-workspace__ call.`,
+  '- Use ONLY mcp__google-workspace__ tools. Never the claude_ai Gmail / Google_Calendar / Google_Drive tools — they are connected to a different account.',
+  `- Every memory call: python3 .claude/memory/store.py --account ${ACCOUNT.name} <cmd> …`,
+  '- Never read, label, draft, or write anything in another account.',
+].join('\n') + '\n\n' : ''
+const MEM = ACCOUNT ? `python3 .claude/memory/store.py --account ${ACCOUNT.name}` : 'python3 .claude/memory/store.py'
+const ACC = ACCOUNT ? { account: ACCOUNT.name } : {}
+const teamAgent = (prompt, opts) => agent(TEAM + prompt, opts)
+const say = (msg) => log(ACCOUNT ? `[${ACCOUNT.name}] ${msg}` : msg)
+
 // ---- structured contracts (forces clean JSON out of each agent) ----
 const DIGEST_SCHEMA = {
   type: 'object',
@@ -52,10 +72,10 @@ const MODE = (args && args.mode) || 'morning'
 const settle = (p) => p.then(v => ({ ok: true, v }), e => ({ ok: false, e: String(e) }))
 
 phase('Triage')
-const digest = await agent(
+const digest = await teamAgent(
   `Triage all unread Gmail from the overnight window (newer_than:${WINDOW}). Handle each message exactly
    once across repeated /briefing runs — reruns must not re-draft mail already covered:
-   1. Recall the briefing cursor: python3 .claude/memory/store.py recall --kind cursor --key briefing:lastrun --k 1
+   1. Recall the briefing cursor: ${MEM} recall --kind cursor --key briefing:lastrun --k 1
    2. EXCLUDE any message at or before that cursor (already covered by a prior briefing this window).
    Apply RAHU priority + category labels via mcp__google-workspace__modify_gmail_message_labels using
    the learned tagging rules in the memory store. Return the digest — ONLY new-this-run messages, each
@@ -66,7 +86,7 @@ const digest = await agent(
 const items = (digest && digest.messages) || []
 const needReply = items.filter(m => m.needsReply)
 const needTask = items.filter(m => m.suggestTask)
-log(`Triaged ${items.length} messages — ${needReply.length} need replies, ${needTask.length} → tasks`)
+say(`Triaged ${items.length} messages — ${needReply.length} need replies, ${needTask.length} → tasks`)
 
 phase('Act')
 // All three act-streams run concurrently; drafts fan out one agent per message. settle()
@@ -75,29 +95,29 @@ phase('Act')
 // sibling draft, the tasks, the meeting preps — and Synthesize never ran at all.
 const [draftsOutcome, tasksOutcome, prepsOutcome] = await parallel([
   () => settle(parallel(needReply.map(m => () => settle(
-    agent(
+    teamAgent(
       `Draft a reply in the user's voice to Gmail message id ${m.id} — "${m.subject}" from ${m.sender} (${m.context || 'no stored context'}). Recall voice for this audience first. Save it as a Gmail draft on the thread. Return {id, gist, flagged} (flagged=true if high-stakes recipient needing an Opus re-draft).`,
       { agentType: 'voice-drafter', label: `draft:${m.sender}`, phase: 'Act', schema: DRAFT_SCHEMA }
     )
   ).then(r => ({ ...r, sender: m.sender, subject: m.subject }))))),
   () => settle(needTask.length
-    ? agent(`Extract action items and create deduped Google Tasks from these flagged messages: ${JSON.stringify(needTask)}. Return {tasks:[...]} as short titles.`,
+    ? teamAgent(`Extract action items and create deduped Google Tasks from these flagged messages: ${JSON.stringify(needTask)}. Return {tasks:[...]} as short titles.`,
         { agentType: 'action-extractor', label: 'tasks', phase: 'Act', schema: TASKS_SCHEMA })
     : Promise.resolve({ tasks: [] })),
-  () => settle(agent(`Prepare briefs for today's calendar meetings (meeting-prep skill). Write each into its Calendar event description or a linked Google Doc. Return one short line per meeting with its prep link.`,
+  () => settle(teamAgent(`Prepare briefs for today's calendar meetings (meeting-prep skill). Write each into its Calendar event description or a linked Google Doc. Return one short line per meeting with its prep link.`,
         { agentType: 'meeting-prep', label: 'prep:today', phase: 'Act' })),
 ])
 
-if (!draftsOutcome.ok) log(`Draft stream failed entirely: ${draftsOutcome.e}`)
+if (!draftsOutcome.ok) say(`Draft stream failed entirely: ${draftsOutcome.e}`)
 const draftAttempts = draftsOutcome.ok ? (draftsOutcome.v || []) : []
 const draftFailures = draftAttempts.filter(r => r && !r.ok)
-if (draftFailures.length) log(`${draftFailures.length}/${needReply.length} drafts FAILED (Synthesize still runs with the rest)`)
+if (draftFailures.length) say(`${draftFailures.length}/${needReply.length} drafts FAILED (Synthesize still runs with the rest)`)
 const cleanDrafts = draftAttempts.filter(r => r && r.ok).map(r => r.v).filter(Boolean)
 
-if (!tasksOutcome.ok) log(`Task extraction FAILED: ${tasksOutcome.e}`)
+if (!tasksOutcome.ok) say(`Task extraction FAILED: ${tasksOutcome.e}`)
 const tasks = tasksOutcome.ok ? tasksOutcome.v : { tasks: [] }
 
-if (!prepsOutcome.ok) log(`Meeting prep FAILED: ${prepsOutcome.e}`)
+if (!prepsOutcome.ok) say(`Meeting prep FAILED: ${prepsOutcome.e}`)
 const preps = prepsOutcome.ok ? prepsOutcome.v : null
 
 const flagged = cleanDrafts.filter(d => d.flagged)
@@ -108,9 +128,9 @@ const flagged = cleanDrafts.filter(d => d.flagged)
 // under "Needs you" instead of silently vanishing.
 let needsYou = []
 if (flagged.length) {
-  log(`${flagged.length} high-stakes drafts flagged — escalating to voice-drafter-opus`)
+  say(`${flagged.length} high-stakes drafts flagged — escalating to voice-drafter-opus`)
   const opusResults = await parallel(flagged.map(d => () => settle(
-    agent(
+    teamAgent(
       `Re-draft Gmail message id ${d.id} — "${d.subject}" from ${d.sender} — with extra care. The
        sonnet-tier draft flagged this recipient as high-stakes (investor/board/lawyer or similar).
        Recall voice + contact context first, then replace the existing Gmail draft on the thread
@@ -121,7 +141,7 @@ if (flagged.length) {
 
   const opusFailed = opusResults.filter(r => r && !r.ok)
   const opusOk = opusResults.filter(r => r && r.ok)
-  if (opusFailed.length) log(`${opusFailed.length}/${flagged.length} Opus re-drafts FAILED — needs you`)
+  if (opusFailed.length) say(`${opusFailed.length}/${flagged.length} Opus re-drafts FAILED — needs you`)
 
   for (const r of opusOk) {
     const idx = cleanDrafts.findIndex(d => d.id === r.id)
@@ -156,10 +176,10 @@ function truncateDigest(list, budget) {
   return { kept, dropped }
 }
 const { kept: digestForBriefing, dropped: digestDropped } = truncateDigest(items, DIGEST_BUDGET)
-if (digestDropped) log(`Digest truncated for Synthesize: dropped ${digestDropped}/${items.length} messages to fit the ${DIGEST_BUDGET}-char budget`)
+if (digestDropped) say(`Digest truncated for Synthesize: dropped ${digestDropped}/${items.length} messages to fit the ${DIGEST_BUDGET}-char budget`)
 
 phase('Synthesize')
-const briefing = await agent(
+const briefing = await teamAgent(
   `Assemble today's RAHU ${MODE} briefing as a Google Doc titled "RAHU Briefing — <today>". ` +
   `FIRST use search_docs to look for a Doc with that exact title — if today's briefing already exists ` +
   `(e.g. this is a rerun), read it with get_doc_content and update it in place with modify_doc_text ` +
@@ -175,19 +195,19 @@ const briefing = await agent(
 )
 
 // Advance the briefing cursor only now that Synthesize has succeeded (a thrown Synthesize
-// agent() call above would already have aborted the workflow before reaching here), and
+// teamAgent() call above would already have aborted the workflow before reaching here), and
 // only when there was anything new — an empty/quiet run leaves the cursor untouched.
 if (items.length) {
   const tsNum = (x) => Number(x && x.ts)
   const validTs = items.map(tsNum).filter(Number.isFinite)
   const cursorValue = validTs.length ? Math.max(...validTs) : Date.now()
-  await agent(
+  await teamAgent(
     `Persist the briefing cursor, exactly this one command and nothing else:
-     python3 .claude/memory/store.py add --kind cursor --key briefing:lastrun --text "${cursorValue}"`,
+     ${MEM} add --kind cursor --key briefing:lastrun --text "${cursorValue}"`,
     { agentType: 'inbox-triage', label: 'cursor', phase: 'Synthesize' })
 }
 
-return {
+return { ...ACC,
   briefing,
   counts: {
     triaged: items.length,

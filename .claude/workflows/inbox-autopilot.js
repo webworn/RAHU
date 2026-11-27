@@ -7,6 +7,26 @@ export const meta = {
   ],
 }
 
+// ---- Team binding (multi-account) — one account per run. See design §3–4:
+// docs/superpowers/specs/2026-11-27-multi-account-teams-design.md. The command passes
+// args.account = {name, email}; with no account this workflow runs exactly as before.
+// Every agent task opens with the TEAM block, every memory command is --account-scoped
+// (store.py refuses unscoped ones in multi-account mode), and logs + the return value are
+// tagged. Inlined per workflow (the DSL has no imports); store.py _team_block() is its twin.
+const ACCOUNT = (args && args.account) || null
+if (ACCOUNT && !(ACCOUNT.name && ACCOUNT.email)) throw new Error('args.account needs {name, email}')
+const TEAM = ACCOUNT ? [
+  `TEAM ${ACCOUNT.name} — Google account ${ACCOUNT.email}`,
+  `- Pass user_google_email="${ACCOUNT.email}" on EVERY mcp__google-workspace__ call.`,
+  '- Use ONLY mcp__google-workspace__ tools. Never the claude_ai Gmail / Google_Calendar / Google_Drive tools — they are connected to a different account.',
+  `- Every memory call: python3 .claude/memory/store.py --account ${ACCOUNT.name} <cmd> …`,
+  '- Never read, label, draft, or write anything in another account.',
+].join('\n') + '\n\n' : ''
+const MEM = ACCOUNT ? `python3 .claude/memory/store.py --account ${ACCOUNT.name}` : 'python3 .claude/memory/store.py'
+const ACC = ACCOUNT ? { account: ACCOUNT.name } : {}
+const teamAgent = (prompt, opts) => agent(TEAM + prompt, opts)
+const say = (msg) => log(ACCOUNT ? `[${ACCOUNT.name}] ${msg}` : msg)
+
 // Single source of truth for the poison cap, quoted into both the triage prompt (English,
 // since triage does the actual exclusion) and the workflow's own threshold-crossed log —
 // bump it here and both sides move together instead of silently drifting apart.
@@ -57,22 +77,22 @@ const DIGEST_SCHEMA = {
 const SINCE = (args && args.since) || '2h'
 
 phase('Triage')
-const digest = await agent(
+const digest = await teamAgent(
   `Triage unread Gmail, processing each message exactly once across repeated autopilot passes.
    Steps 1, 3, and 4 are independent recalls — none needs another's output, so run them back
    to back without waiting between them:
-   1. Recall the watermark: python3 .claude/memory/store.py recall --kind cursor --key autopilot:watermark --k 1
+   1. Recall the watermark: ${MEM} recall --kind cursor --key autopilot:watermark --k 1
       Its value, if any, is an epoch-MILLISECONDS timestamp.
    2. Build the search query from that watermark instead of re-reading the same window every pass:
       if a watermark was recalled, compute epoch-seconds = floor(watermark_ms / 1000) and list unread Gmail
       matching \`after:<epoch-seconds>\` — this filters at the Gmail query level so already-processed mail is
       never even fetched. If no watermark exists yet, fall back to \`newer_than:${SINCE}\`.
-   3. Recall fail counts: python3 .claude/memory/store.py recall --kind failcount --k 20
+   3. Recall fail counts: ${MEM} recall --kind failcount --k 20
       (each is a message id and how many times it has failed to draft). EXCLUDE any message whose count is
       >= ${POISON_THRESHOLD} from the messages you return — put its id in skippedPoisoned instead, so a
       message that can never draft successfully stops pinning the cursor forever. Return whatever counts
       you saw as failcounts.
-   4. Recall the voice profile ONCE for this whole pass: python3 .claude/memory/store.py recall --kind voice --k 3 --max-chars 600
+   4. Recall the voice profile ONCE for this whole pass: ${MEM} recall --kind voice --k 3 --max-chars 600
       Return that text verbatim as voiceFacts — this replaces every downstream drafter recalling it individually.
    5. Consider ONLY messages not already carrying the RAHU processed marker. Exclude everything already
       processed from the returned list — this is just a cheap backstop for the boundary second the
@@ -90,10 +110,10 @@ const skippedPoisoned = (digest && digest.skippedPoisoned) || []
 const recalledWatermark = Number(digest && digest.watermark) || 0
 const toReply = msgs.filter(m => m.action === 'reply')
 const toTask = msgs.filter(m => m.action === 'task' || m.action === 'reply')
-log(`Autopilot pass: ${msgs.length} new — ${toReply.length} drafts, ${toTask.length} tasks`)
-if (skippedPoisoned.length) log(`${skippedPoisoned.length} message(s) skipped as poisoned (>=${POISON_THRESHOLD} failed drafts): ${skippedPoisoned.join(', ')}`)
+say(`Autopilot pass: ${msgs.length} new — ${toReply.length} drafts, ${toTask.length} tasks`)
+if (skippedPoisoned.length) say(`${skippedPoisoned.length} message(s) skipped as poisoned (>=${POISON_THRESHOLD} failed drafts): ${skippedPoisoned.join(', ')}`)
 
-if (!msgs.length) return { processed: 0, drafted: 0, tasked: 0, note: 'inbox quiet' }
+if (!msgs.length) return { ...ACC, processed: 0, drafted: 0, tasked: 0, note: 'inbox quiet' }
 
 phase('Autopilot')
 // settle() keeps one bad message from discarding the whole batch: parallel() is
@@ -106,20 +126,20 @@ const [draftResults, tasks] = await parallel([
     // NOTE: deliberately no "skip if a draft already exists" clause — voice-drafter has
     // no drafts-list tool, so that instruction was unexecutable theatre. Dedup is the
     // watermark + processed marker below, which are real.
-    agent(`Autopilot draft: reply in the user's voice to Gmail id ${m.id} ("${m.subject}" from ${m.sender}).
+    teamAgent(`Autopilot draft: reply in the user's voice to Gmail id ${m.id} ("${m.subject}" from ${m.sender}).
 General voice profile, recalled once this pass: ${voiceFacts || '(none recalled — use a neutral, professional tone)'}
 Do NOT re-recall that general profile. DO run the per-recipient recalls from the draft-in-voice skill (voice/contact/thread with --query "${m.sender}") so the draft matches THIS audience. Save as a Gmail draft. Return {id, gist}.`,
       { agentType: 'voice-drafter', label: `draft:${m.sender}`, phase: 'Autopilot',
         schema: { type: 'object', properties: { id: { type: 'string' }, gist: { type: 'string' } }, required: ['id'] } })
   ).then(v => ({ ...v, ts: m.ts, id: m.id })))),
   () => toTask.length
-    ? settle(agent(`Create deduped Google Tasks for these messages: ${JSON.stringify(toTask)}. Return {tasks:[...]}.`,
+    ? settle(teamAgent(`Create deduped Google Tasks for these messages: ${JSON.stringify(toTask)}. Return {tasks:[...]}.`,
         { agentType: 'action-extractor', label: 'tasks', phase: 'Autopilot' })).then(r => r.ok ? r.v : { tasks: [] })
     : Promise.resolve({ tasks: [] }),
 ])
 
 const failures = (draftResults || []).filter(r => r && !r.ok)
-if (failures.length) log(`${failures.length}/${toReply.length} drafts FAILED — watermark will not advance past them`)
+if (failures.length) say(`${failures.length}/${toReply.length} drafts FAILED — watermark will not advance past them`)
 
 // Checkpoint only up to the first failure. Advancing past a message we could not finish
 // would skip it forever (the inverse bug: silent data loss instead of duplicates).
@@ -137,7 +157,7 @@ const cursorAdvances = newMark !== null && newMark > recalledWatermark
 const failcountUpdates = failures.filter(r => r && r.id).map(r => {
   const prev = Number(failcounts[r.id] || 0)
   const next = prev + 1
-  if (next >= POISON_THRESHOLD) log(`Message ${r.id} crossed the poison threshold (${next} failed drafts) — will be excluded from future passes`)
+  if (next >= POISON_THRESHOLD) say(`Message ${r.id} crossed the poison threshold (${next} failed drafts) — will be excluded from future passes`)
   return { id: r.id, count: next }
 })
 
@@ -149,21 +169,21 @@ const successIds = new Set((draftResults || []).filter(r => r && r.ok && r.id).m
 const staleFailcountIds = Object.keys(failcounts).filter(id => successIds.has(id) && Number(failcounts[id]) > 0)
 
 const persistCommands = [
-  ...(cursorAdvances ? [`python3 .claude/memory/store.py add --kind cursor --key autopilot:watermark --text "${newMark}"`] : []),
-  ...failcountUpdates.map(({ id, count }) => `python3 .claude/memory/store.py add --kind failcount --key "${id}" --text "${count}"`),
-  ...staleFailcountIds.map(id => `python3 .claude/memory/store.py forget --kind failcount --key "${id}"`),
+  ...(cursorAdvances ? [`${MEM} add --kind cursor --key autopilot:watermark --text "${newMark}"`] : []),
+  ...failcountUpdates.map(({ id, count }) => `${MEM} add --kind failcount --key "${id}" --text "${count}"`),
+  ...staleFailcountIds.map(id => `${MEM} forget --kind failcount --key "${id}"`),
 ]
 
 // Nothing to persist: no cursor progress beyond what triage already recalled, no newly-
 // failed messages to record, and no stale failcounts to clear. Skip the agent call
 // entirely rather than spend a round trip confirming a no-op.
 if (persistCommands.length) {
-  await agent(
+  await teamAgent(
     `Persist autopilot state, exactly these commands and nothing else:\n     ${persistCommands.join('\n     ')}`,
     { agentType: 'inbox-triage', label: 'watermark', phase: 'Autopilot' })
 }
 
-return {
+return { ...ACC,
   processed: msgs.length,
   drafted: (draftResults || []).filter(r => r && r.ok).length,
   draftsFailed: failures.length,

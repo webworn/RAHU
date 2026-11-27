@@ -7,6 +7,26 @@ export const meta = {
   ],
 }
 
+// ---- Team binding (multi-account) — one account per run. See design §3–4:
+// docs/superpowers/specs/2026-11-27-multi-account-teams-design.md. The command passes
+// args.account = {name, email}; with no account this workflow runs exactly as before.
+// Every agent task opens with the TEAM block, every memory command is --account-scoped
+// (store.py refuses unscoped ones in multi-account mode), and logs + the return value are
+// tagged. Inlined per workflow (the DSL has no imports); store.py _team_block() is its twin.
+const ACCOUNT = (args && args.account) || null
+if (ACCOUNT && !(ACCOUNT.name && ACCOUNT.email)) throw new Error('args.account needs {name, email}')
+const TEAM = ACCOUNT ? [
+  `TEAM ${ACCOUNT.name} — Google account ${ACCOUNT.email}`,
+  `- Pass user_google_email="${ACCOUNT.email}" on EVERY mcp__google-workspace__ call.`,
+  '- Use ONLY mcp__google-workspace__ tools. Never the claude_ai Gmail / Google_Calendar / Google_Drive tools — they are connected to a different account.',
+  `- Every memory call: python3 .claude/memory/store.py --account ${ACCOUNT.name} <cmd> …`,
+  '- Never read, label, draft, or write anything in another account.',
+].join('\n') + '\n\n' : ''
+const MEM = ACCOUNT ? `python3 .claude/memory/store.py --account ${ACCOUNT.name}` : 'python3 .claude/memory/store.py'
+const ACC = ACCOUNT ? { account: ACCOUNT.name } : {}
+const teamAgent = (prompt, opts) => agent(TEAM + prompt, opts)
+const say = (msg) => log(ACCOUNT ? `[${ACCOUNT.name}] ${msg}` : msg)
+
 const MSG_SCHEMA = {
   type: 'object',
   properties: {
@@ -36,11 +56,11 @@ const POISON_THRESHOLD = 3
 
 // 1) Get the list of new messages (cheap, single triage agent labels them all).
 phase('Triage')
-const digest = await agent(
+const digest = await teamAgent(
   `List unread Gmail and return one entry per message with a 1-line summary.
    Handle each message exactly once across repeated runs — /catchup is often looped, and the
    window (${WINDOW}) is far wider than the loop interval, so the same mail resurfaces every pass:
-   1. Recall the cursor: python3 .claude/memory/store.py recall --kind cursor --key catchup:watermark --k 1
+   1. Recall the cursor: ${MEM} recall --kind cursor --key catchup:watermark --k 1
       Return whatever value you recalled (epoch ms) verbatim as \`watermark\`, or "" if none was found.
    2. Build the Gmail query from that: if you recalled a watermark, query after:<the watermark
       converted to whole seconds, i.e. floor(ms/1000)> — this fetches only genuinely-new mail
@@ -48,11 +68,11 @@ const digest = await agent(
       newer_than:${WINDOW}.
    3. EXCLUDE any message already carrying the RAHU processed marker — a cheap backstop in case
       the query-side watermark and reality ever drift.
-   4. Recall poisoned ids: python3 .claude/memory/store.py recall --kind failcount --k 20
+   4. Recall poisoned ids: ${MEM} recall --kind failcount --k 20
       EXCLUDE any message id with a recalled count >= ${POISON_THRESHOLD} from processing this pass
       (list its id in \`skippedPoisoned\` instead of \`messages\`, so it stops holding the cursor
       back). Return the counts you saw for ids present in that recall as \`failcounts\`.
-   5. Recall voice notes once: python3 .claude/memory/store.py recall --kind voice --k 3 --max-chars 600
+   5. Recall voice notes once: ${MEM} recall --kind voice --k 3 --max-chars 600
       Return that text verbatim as \`voiceFacts\` — the draft phase reuses it and must NOT recall
       voice itself.
    6. Label/prioritize the remainder (email-triage skill) and summarize each.
@@ -75,9 +95,9 @@ const msgs = ((digest && digest.messages) || []).filter(m => m.needsReply)
 const voiceFacts = (digest && digest.voiceFacts) || ''
 const skippedPoisoned = (digest && digest.skippedPoisoned) || []
 const failcounts = Object.fromEntries(((digest && digest.failcounts) || []).map(f => [f.id, f.count]))
-log(`${msgs.length} messages need a Catch-Up draft`)
+say(`${msgs.length} messages need a Catch-Up draft`)
 if (skippedPoisoned.length) {
-  log(`${skippedPoisoned.length} poisoned message(s) skipped (>=${POISON_THRESHOLD} failed drafts), so they stop holding the cursor back: ${skippedPoisoned.join(', ')}`)
+  say(`${skippedPoisoned.length} poisoned message(s) skipped (>=${POISON_THRESHOLD} failed drafts), so they stop holding the cursor back: ${skippedPoisoned.join(', ')}`)
 }
 
 // 2) Pipeline: each message flows straight into its own voice draft (no barrier).
@@ -88,14 +108,14 @@ phase('Draft')
 const settle = (p) => p.then(v => ({ ok: true, v }), e => ({ ok: false, e: String(e) }))
 const results = await pipeline(
   msgs,
-  (m) => settle(agent(
+  (m) => settle(teamAgent(
     `Catch-Up draft: reply in the user's voice to Gmail id ${m.id} — "${m.subject}" from ${m.sender}. Context summary: "${m.summary}". General voice notes (already recalled for this pass — do NOT re-recall these): "${voiceFacts}". DO still run the per-recipient recalls from the draft-in-voice skill (voice/contact/thread with --query "${m.sender}") so greeting, formality and sign-off match THIS audience. Save as a Gmail draft on the thread, return {id, gist}.`,
     { agentType: 'voice-drafter', label: `draft:${m.sender}`, phase: 'Draft', schema: DRAFT_SCHEMA }
   )).then(r => ({ ...r, id: m.id, ts: m.ts }))
 )
 
 const failed = results.filter(r => r && !r.ok)
-if (failed.length) log(`${failed.length}/${msgs.length} drafts FAILED — cursor will not advance past them`)
+if (failed.length) say(`${failed.length}/${msgs.length} drafts FAILED — cursor will not advance past them`)
 
 // Checkpoint only up to the first failure: never skip a message we couldn't draft.
 const tsNum = (x) => Number(x && x.ts)
@@ -114,23 +134,23 @@ const cursorAdvances = newMark !== null && (!hasPriorWatermark || newMark > prio
 
 const persistCmds = []
 if (cursorAdvances) {
-  persistCmds.push(`python3 .claude/memory/store.py add --kind cursor --key catchup:watermark --text "${newMark}"`)
+  persistCmds.push(`${MEM} add --kind cursor --key catchup:watermark --text "${newMark}"`)
 }
 for (const r of failed) {
   const nextCount = (Number(failcounts[r.id]) || 0) + 1
-  persistCmds.push(`python3 .claude/memory/store.py add --kind failcount --key ${r.id} --text "${nextCount}"`)
+  persistCmds.push(`${MEM} add --kind failcount --key ${r.id} --text "${nextCount}"`)
   if (nextCount >= POISON_THRESHOLD) {
-    log(`Message ${r.id} has now failed ${nextCount} times in a row — POISONED, will be skipped on future passes`)
+    say(`Message ${r.id} has now failed ${nextCount} times in a row — POISONED, will be skipped on future passes`)
   }
 }
 if (persistCmds.length) {
-  await agent(
+  await teamAgent(
     `Persist catchup state, run exactly these commands and nothing else:\n${persistCmds.join('\n')}`,
     { agentType: 'inbox-triage', label: 'cursor', phase: 'Draft' })
 }
 
 const drafts = results.filter(r => r && r.ok).map(r => r.v).filter(Boolean)
-return {
+return { ...ACC,
   caughtUp: msgs.length,
   drafted: drafts.length,
   draftsFailed: failed.length,
