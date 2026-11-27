@@ -8,6 +8,21 @@ cd "$(dirname "$0")/.." 2>/dev/null || cd "$(dirname "$0")/.."
 STORE="memory/store.py"
 [ -f "$STORE" ] || { echo '{}'; exit 0; }
 
+# Multi-account mode: list the teams only. A voice/labelmap digest here would blend one
+# account's profile into every session, so per-account facts are recalled per run instead.
+if [ -f "${HOME:-}/.rahu/accounts.json" ]; then
+  ACCTS="$(python3 "$STORE" accounts list 2>/dev/null || echo '{}')"
+  CTX="RAHU multi-account mode — one isolated team per Google account: ${ACCTS}
+Every RAHU command takes the account first (e.g. /label work 1d, /briefing personal) or \`all\`
+to run each account separately. Never mix accounts: Google calls carry that account's
+user_google_email, memory calls carry --account <name>."
+  python3 - "$CTX" <<'PY'
+import json,sys
+print(json.dumps({"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":sys.argv[1]}}))
+PY
+  exit 0
+fi
+
 STATS="$(python3 "$STORE" stats 2>/dev/null || echo '{}')"
 # The label scheme + the headline voice facts — the things every draft/triage session needs.
 LABELMAP="$(python3 "$STORE" recall --kind labelmap --k 1 --max-chars 400 2>/dev/null || echo '{}')"

@@ -49,6 +49,19 @@ python3 .claude/memory/store.py add --kind thread   --key "thread:18f2a..." --te
 | `pref`    | standing rules ("never auto-send to LPs") | user via /learn | all |
 | `thread`  | durable summary of a long thread (so we never re-read it) | briefing-writer | all |
 
+## Teams (multi-account mode)
+
+Once accounts are registered (`store.py accounts list`), every Google account has its OWN
+store and every call must name it — `--account <name>` before or after the subcommand:
+
+```bash
+python3 .claude/memory/store.py --account work recall --kind voice --query "<recipient>" --k 4
+```
+
+Without it store.py exits 2 instead of guessing. Each account's voice, tagging rules,
+labelmap, contacts, deals, prefs and cursors are separate: never copy a fact from one
+account into another, even when the same person mails both.
+
 ## Rules
 
 - Recall before you generate; write after you learn. Both are cheap.

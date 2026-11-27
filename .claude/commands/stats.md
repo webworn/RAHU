@@ -1,6 +1,17 @@
 ---
 description: Show a 7-day summary of what RAHU has actually done — messages labeled, top labels, memory totals — from the local audit trail. Read-only.
+argument-hint: "[account|all]"
 ---
+
+## Account (multi-account mode)
+
+First run `python3 .claude/memory/store.py accounts resolve "<first token of $ARGUMENTS>"`.
+- Exit code 2 → show its message and stop.
+- `"mode":"single"` → ignore this section and continue below exactly as written.
+- `"mode":"multi"` → if `"consumed":true`, drop that first token from `$ARGUMENTS`. Then run
+  everything below once per entry in `accounts` — one account after another, never mixed:
+  put `--account <name>` right after `store.py` in every command below.
+  Start that account's part of your report with `[<name>]`.
 
 Read-only report. Do not label, draft, send, or modify anything — only read the local
 memory store.

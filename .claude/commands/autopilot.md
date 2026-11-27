@@ -1,12 +1,23 @@
 ---
 description: Inbox Autopilot — continuously triage new mail and pre-draft replies/tasks. Wrap with /loop for always-on.
-argument-hint: "[since e.g. 2h]"
+argument-hint: "[account|all] [since e.g. 2h]"
 ---
+
+## Account (multi-account mode)
+
+First run `python3 .claude/memory/store.py accounts resolve "<first token of $ARGUMENTS>"`.
+- Exit code 2 → show its message and stop.
+- `"mode":"single"` → ignore this section and continue below exactly as written.
+- `"mode":"multi"` → if `"consumed":true`, drop that first token from `$ARGUMENTS`. Then run
+  everything below once per entry in `accounts` — one account after another, never mixed:
+  add `account: {name, email}` (from the entry) to the Workflow `args`, and put
+  `--account <name>` right after `store.py` in every memory command below.
+  Start that account's part of your report with `[<name>]`.
 
 Run one Inbox Autopilot pass now:
 
 ```
-Workflow({ name: "rahu-inbox-autopilot", args: { since: "$ARGUMENTS" } })
+Workflow({ name: "rahu-inbox-autopilot", args: { since: "$ARGUMENTS" /*, account: {name, email} */ } })
 ```
 
 (Default `since` = `2h` if no argument.)
@@ -22,7 +33,8 @@ its findings instead of retrying blindly.
 For continuous operation the user types:
 
 ```
-/loop --interval 15m /autopilot 20m
+/loop --interval 15m /autopilot 20m        # single account
+/loop --interval 15m /autopilot all 20m    # every account, each its own team
 ```
 
 That re-runs this pass every 15 minutes over the last 20 minutes of mail. When the

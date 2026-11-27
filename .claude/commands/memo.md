@@ -1,7 +1,18 @@
 ---
 description: Draft an IC / deal memo (or pre-call deal brief) into a Google Doc from emails, deck, and notes.
-argument-hint: "<company> [memo|brief]"
+argument-hint: "[account] <company> [memo|brief]"
 ---
+
+## Account (multi-account mode)
+
+First run `python3 .claude/memory/store.py accounts resolve "<first token of $ARGUMENTS>"`.
+- Exit code 2 → show its message and stop.
+- `"mode":"single"` → ignore this section and continue below exactly as written.
+- `"mode":"multi"` → if `"consumed":true`, drop that first token from `$ARGUMENTS`. Then run
+  everything below once per entry in `accounts` — one account after another, never mixed:
+  start the agent prompt with the entry's `team` text and a blank line, and put
+  `--account <name>` right after `store.py` in every memory command below.
+  Start that account's part of your report with `[<name>]`.
 
 Use the **deal-analyst** agent (Opus) for deal intelligence.
 

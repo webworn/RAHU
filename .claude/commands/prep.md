@@ -1,7 +1,18 @@
 ---
 description: Prepare briefs for today's (or a named) meeting — context, recent threads, follow-ups — into the Calendar event.
-argument-hint: "[today|tomorrow|<meeting title>]"
+argument-hint: "[account|all] [today|tomorrow|<meeting title>]"
 ---
+
+## Account (multi-account mode)
+
+First run `python3 .claude/memory/store.py accounts resolve "<first token of $ARGUMENTS>"`.
+- Exit code 2 → show its message and stop.
+- `"mode":"single"` → ignore this section and continue below exactly as written.
+- `"mode":"multi"` → if `"consumed":true`, drop that first token from `$ARGUMENTS`. Then run
+  everything below once per entry in `accounts` — one account after another, never mixed:
+  start the agent prompt with the entry's `team` text and a blank line, and put
+  `--account <name>` right after `store.py` in every memory command below.
+  Start that account's part of your report with `[<name>]`.
 
 Use the **meeting-prep** agent to prepare upcoming meetings.
 

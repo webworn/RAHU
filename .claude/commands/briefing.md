@@ -1,7 +1,18 @@
 ---
 description: Generate today's RAHU morning (or evening) briefing as a Google Doc — triage, drafts, tasks, meeting prep, all in one.
-argument-hint: "[morning|evening] [window e.g. 1d]"
+argument-hint: "[account|all] [morning|evening] [window e.g. 1d]"
 ---
+
+## Account (multi-account mode)
+
+First run `python3 .claude/memory/store.py accounts resolve "<first token of $ARGUMENTS>"`.
+- Exit code 2 → show its message and stop.
+- `"mode":"single"` → ignore this section and continue below exactly as written.
+- `"mode":"multi"` → if `"consumed":true`, drop that first token from `$ARGUMENTS`. Then run
+  everything below once per entry in `accounts` — one account after another, never mixed:
+  add `account: {name, email}` (from the entry) to the Workflow `args`, and put
+  `--account <name>` right after `store.py` in every memory command below.
+  Start that account's part of your report with `[<name>]`.
 
 Run the RAHU briefing workflow.
 
@@ -11,7 +22,7 @@ the lookback window (default `1d`).
 Invoke:
 
 ```
-Workflow({ name: "rahu-morning-briefing", args: { mode: "<mode>", window: "<window>" } })
+Workflow({ name: "rahu-morning-briefing", args: { mode: "<mode>", window: "<window>" /*, account: {name, email} */ } })
 ```
 
 When it returns, give the user the Google Doc URL, the counts (triaged / drafted /
