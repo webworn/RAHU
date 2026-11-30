@@ -24,8 +24,10 @@ Run `/mcp` and authenticate the claude.ai **Gmail**, **Google Calendar**, and
 **Google Drive** connectors (a normal browser sign-in each; no OAuth app, no installs).
 This covers labeling, voice drafts, the briefing Doc, and meeting prep.
 Not on this path: Google Tasks (action items fall back to a checklist in the briefing
-Doc or a draft), updating a Doc in place (create-only), and sending mail — the hosted
-Gmail connector literally has no send tool, so it is draft-only by construction.
+Doc or a draft) and updating a Doc in place (create-only). The hosted Gmail connector
+*does* expose send / reply / forward tools; RAHU never calls them and its send-latch hook
+(see `settings.json` below) hard-denies them, but until you copy that file only Claude
+Code's own permission prompts stand in the way.
 
 **Path B — self-hosted `workspace-mcp` (the full experience).**
 The repo ships `.mcp.json` (version-pinned server); Claude Code auto-detects it and asks
@@ -167,8 +169,13 @@ admin allows your OAuth client ID (Admin console → Security → API controls).
   does this when `BROWSER` is unset).
 - **Console encoding.** `store.py` forces UTF-8 output, so `/doctor`'s ✓/✗ marks print on
   cp1252 consoles.
-- **Tests** (`python3 tests/test_accounts.py`, `python3 tests/test_team_workflows.py`) are
-  plain Python — no Node.js needed. They sandbox `HOME`/`USERPROFILE`.
+- **Tests.** Run all three with Python:
+  `python3 tests/test_accounts.py`, `python3 tests/test_team_workflows.py` (static account
+  wiring) and `python3 tests/test_workflow_behavior.py` (cursor advance, poison cap, failure
+  isolation — runs the workflows against fake agents, so it needs **Node.js LTS**:
+  `winget install OpenJS.NodeJS.LTS`; without Node it prints SKIP, and
+  `RAHU_REQUIRE_NODE=1` makes that a failure). RAHU itself never needs Node. Tests sandbox
+  `HOME`/`USERPROFILE`.
 
 With two or more accounts, a command that doesn't name one stops and asks — RAHU never
 guesses. `/accounts list` shows who's signed in; `/accounts signin <name>` re-does a
@@ -217,9 +224,10 @@ query itself, each pass reads only genuinely-new mail instead of re-fetching the
 - **Right model for the job.** Cheap **Haiku** for high-volume triage, **Sonnet** for
   writing, **Opus** for deal memos and high-stakes recipients (flagged drafts get an
   automatic Opus re-draft pass in the briefing).
-- **Drafts, doesn't send.** On the hosted path sending is impossible (no send tool
-  exists). On the self-hosted path two things stand in the way: Claude Code asks before
-  any send, and RAHU's send-latch hard-denies one. **The latch only runs once you copy
+- **Drafts, doesn't send.** No agent is granted a send tool on either path (the hosted
+  Gmail connector has `send_message` / `reply` / `forward` and workspace-mcp has
+  `send_gmail_message`, but none is in any agent's tool list). Two more things stand in
+  the way: Claude Code asks before any send, and RAHU's send-latch hard-denies it. **The latch only runs once you copy
   `settings.json` (below)** — run `/doctor` to see which you have.
 
 ---
@@ -235,8 +243,9 @@ hooks/       session memory digest, the send-safety guard, the multi-account gua
 memory/      store.py — your local, private learning store
 ```
 Plus `TOOLNAMES.md` (the verified tool-name table — never guess a name) and `tests/`
-(`test_accounts.py`, and `test_team_workflows.py`, which statically checks that every
-workflow binds its agents to one account's team).
+(`test_accounts.py`; `test_team_workflows.py`, a static check that every workflow binds
+its agents to one account's team; `test_workflow_behavior.py` + `mock-workflow-harness.mjs`,
+which run catchup/autopilot against fake agents).
 
 ---
 

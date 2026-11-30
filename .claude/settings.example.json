@@ -59,7 +59,7 @@
     ],
     "deny": []
   },
-  "$comment_permissions": "SAFETY POSTURE: RAHU drafts, labels, and prepares — it never sends mail or writes calendar events without a human OK. Reads, label ops, task management, doc create/read/update/search, drive search/read/create, and draft creation (both connector families) are silent/allowed. The only send tool that exists anywhere, mcp__google-workspace__send_gmail_message, always asks — hosted Gmail has no send tool at all, so it is inherently draft-only. Calendar writes (mcp__google-workspace__manage_event, mcp__claude_ai_Google_Calendar__create_event / update_event) always ask too. This mirrors Dimension's review-and-send default. Flip send_gmail_message into 'allow' only if you knowingly opt into true Inbox-Autopilot auto-send.",
+  "$comment_permissions": "SAFETY POSTURE: RAHU drafts, labels, and prepares — it never sends mail or writes calendar events without a human OK. Reads, label ops, task management, doc create/read/update/search, drive search/read/create, and draft creation (both connector families) are silent/allowed. The only send tool that exists anywhere, mcp__google-workspace__send_gmail_message, always asks — hosted Gmail has no send tool at all, so it is inherently draft-only. Calendar writes (mcp__google-workspace__manage_event, mcp__claude_ai_Google_Calendar__create_event / update_event) always ask too. This mirrors Dimension's review-and-send default. There is deliberately no auto-send: even with 'allow' the send-latch hook (pre-send-guard.sh) denies every send, and creating .claude/memory/AUTOSEND_ENABLED only downgrades that deny to an ask-per-send.",
 
   "hooks": {
     "$comment_hooks": "Optional. Enable by copying into settings.json. SessionStart injects a compact memory digest so agents start context-aware for ~0 extra tokens. PreToolUse on send is a belt-and-suspenders guard.",
@@ -74,7 +74,7 @@
     "PreToolUse": [
       {
         "$comment": "Regex matcher (not an exact name) so the send-latch fires for ANY Gmail send tool. Its live target today is the self-hosted workspace-mcp tool mcp__google-workspace__send_gmail_message, caught by the [Ss]end.*[Mm]ail and [Gg]mail.*[Ss]end classes — the hosted claude.ai Gmail connector has NO send tool at all (draft-only), so there is nothing hosted-side for this guard to catch yet. The send_email / send_message alternates are belt-and-suspenders for future/other connectors that might use those literal names. Case classes are explicit: Claude Code compiles this with JS RegExp, where a leading (?i) is a COMPILE ERROR that silently disables the latch entirely. Do not reintroduce it.",
-        "matcher": "([Ss]end.*[Mm]ail|[Gg]mail.*[Ss]end|send_email|send_message)",
+        "matcher": "([Ss]end.*[Mm]ail|[Gg]mail.*[Ss]end|send_email|send_message|^mcp__claude_ai_Gmail__(reply|forward)$)",
         "hooks": [
           { "type": "command", "command": "bash .claude/hooks/pre-send-guard.sh" }
         ]

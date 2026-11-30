@@ -20,7 +20,8 @@ and the guard matcher (matcher unit-tested against real positives *and* negative
 Silver lining: the real server *has* the tools three "impossible" features needed —
 `list_gmail_labels` (dynamic labeling), `manage_event` (/prep can write the Calendar
 event), `search_docs`/`modify_doc_text` (real briefing-Doc dedup). All now granted.
-Also discovered: hosted Gmail has **no send tool** (draft-only by construction) and no
+Also discovered: hosted Gmail was believed to lack a send tool — wrong (it has `send_message`, `reply`,
+`forward`; corrected in the full check, the latch now covers them) — and no
 Tasks connector (action items fall back to a Doc checklist or draft on that path).
 
 ## ✅ Shipped (2026-11-27) — multi-account teams
@@ -34,7 +35,9 @@ Tasks connector (action items fall back to a Doc checklist or draft on that path
 - **Guards** — `USER_GOOGLE_EMAIL` optional (unset = no silent default account); the
   account-guard hook denies the single-account claude.ai connectors in multi-account mode.
 - Tests: `tests/test_accounts.py`, `tests/test_team_workflows.py` (static checks of the
-  workflow source; the earlier Node mock harness was removed). Two accounts have since
+  workflow source) and `tests/test_workflow_behavior.py` (Node mock harness: cursor
+  advance, poison cap, stale-failcount cleanup, failure isolation for catchup + autopilot;
+  mutation-checked). Two accounts have since
   signed in and learned (`/learn`); `/label`, `/catchup`, `/briefing` still need a live
   run — fold into the live end-to-end item below.
 
@@ -63,10 +66,10 @@ Tasks connector (action items fall back to a Doc checklist or draft on that path
 - **Session hook** — injects the (actually-written) `labelmap` instead of the dead `pref`
   kind; **preflights** — /learn runs doctor automatically, /label warns when
   `settings.json` (allowlist + send-latch) is missing.
-- **Mock workflow harness** (was `tests/mock-workflow-harness.mjs`, removed with the Node
-  dependency) — dry-ran workflows with scripted fake agents. Its coverage of the
-  per-workflow control flow (cursors, poison cap, settle paths) is gone; the team-binding
-  part lives on as static checks in `tests/test_team_workflows.py`.
+- **Mock workflow harness** (`tests/mock-workflow-harness.mjs`) — dry-runs workflows with
+  scripted fake agents. `tests/test_workflow_behavior.py` uses it to assert the control flow
+  of catchup and autopilot. Not yet covered: morning-briefing, learn-voice, recalibrate
+  (team binding for all five is checked statically in `tests/test_team_workflows.py`).
 
 (Earlier shipped batches and their corrections are preserved in git history — see the
 2026-07-09 and 2026-07-17 entries in prior revisions of this file.)

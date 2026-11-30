@@ -34,7 +34,7 @@ on the thread for one-click review-and-send. (Dimension: "Just review and send."
 
 ## Hard rules
 - NEVER call `send_gmail_message` from this skill. Draft only. Sending is a separate,
-  human-gated step (it sits in `permissions.ask`). Hosted Gmail has no send tool at
-  all, so on that path this is inherently safe.
+  human-gated step (it sits in `permissions.ask` and the send-latch hook denies it). The
+  hosted Gmail `send_message` / `reply` / `forward` tools are equally off limits.
 - No fabricated facts. Unknowns become explicit `[[confirm]]` placeholders.
 - After sending patterns emerge, persist refinements: `add --kind voice ...`.

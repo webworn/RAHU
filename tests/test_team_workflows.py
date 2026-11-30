@@ -104,8 +104,26 @@ check(latch, "send-guard hook not registered in settings.example.json")
 if latch:
     check("(?i)" not in latch["matcher"], "send matcher uses (?i)")
     rx = re.compile(latch["matcher"])
-    check(rx.search("mcp__google-workspace__send_gmail_message"), "send matcher misses send_gmail_message")
-    check(not rx.search("mcp__google-workspace__draft_gmail_message"), "send matcher wrongly hits draft_gmail_message")
+    for n in ["mcp__google-workspace__send_gmail_message", "mcp__claude_ai_Gmail__send_message",
+              "mcp__claude_ai_Gmail__reply", "mcp__claude_ai_Gmail__forward"]:
+        check(rx.search(n), f"send matcher misses {n}")
+    for n in ["mcp__google-workspace__draft_gmail_message", "mcp__claude_ai_Gmail__create_draft",
+              "mcp__claude_ai_Gmail__list_drafts", "mcp__claude_ai_Gmail__update_draft",
+              "mcp__claude_ai_Gmail__get_thread", "mcp__claude_ai_Gmail__reply_all_not_a_tool"]:
+        check(not rx.search(n), f"send matcher wrongly hits {n}")
+
+# The live settings.json (if present) must carry the same latch as the example.
+live = ROOT / ".claude" / "settings.json"
+if live.exists():
+    check(json.loads(live.read_text(encoding="utf8"))["hooks"]["PreToolUse"][0]["matcher"] == latch["matcher"],
+          ".claude/settings.json send matcher differs from settings.example.json — re-copy it")
+
+# Docs must not claim hosted Gmail has no send tool (it has send_message / reply / forward).
+for doc in ["README.md", "ROADMAP.md", "TOOLNAMES.md", ".claude/skills/draft-in-voice/SKILL.md"]:
+    text = (ROOT / doc).read_text(encoding="utf8").replace("*", "")
+    for bad in (r"[Hh]osted[^.\n]*\b(has|have) no send tool", r"hosted Gmail has NO send tool",
+                r"literally has no send tool", r"sending is impossible", r"inherently safe"):
+        check(not re.search(bad, text), f"{doc}: stale claim that hosted Gmail cannot send ({bad})")
 
 # Protocol lint (§4.1): no team agent may start or message another agent.
 for f in sorted((ROOT / ".claude" / "agents").glob("*.md")):

@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # PreToolUse hook on any Gmail SEND tool — the autopilot safety latch.
 #
-# RAHU drafts by default. An actual SEND is only allowed if the user has explicitly
-# opted in by creating .claude/memory/AUTOSEND_ENABLED. Otherwise we DENY and tell the
-# agent to leave a draft instead. This keeps "never auto-send" true even if someone
-# widens permissions by mistake.
+# RAHU drafts by default and NEVER auto-sends. We DENY every send and tell the agent to
+# leave a draft instead. Creating .claude/memory/AUTOSEND_ENABLED only downgrades the deny
+# to an "ask": each send still needs a human click. This keeps "never auto-send" true even
+# if someone widens permissions by mistake. (This hook never returns "allow".)
 #
 # FAIL-CLOSED BY DESIGN: this script must ALWAYS print a decision. It deliberately uses
 # only bash builtins — no python3, no jq. It previously shelled out to python3 under
@@ -20,8 +20,8 @@ emit() {  # $1 = permissionDecision, $2 = reason
 }
 
 if [ -f "memory/AUTOSEND_ENABLED" ]; then
-  emit "ask" "Auto-send is opted in (AUTOSEND_ENABLED present) — still confirming each send."
+  emit "ask" "AUTOSEND_ENABLED present — each send still needs your confirmation."
 else
-  emit "deny" "RAHU safety latch: sending is disabled. Save a Gmail draft for review instead. To enable auto-send, create .claude/memory/AUTOSEND_ENABLED."
+  emit "deny" "RAHU safety latch: sending is disabled. Save a Gmail draft for review instead. To be asked per send instead of denied, create .claude/memory/AUTOSEND_ENABLED."
 fi
 exit 0

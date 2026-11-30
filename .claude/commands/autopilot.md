@@ -23,8 +23,8 @@ Workflow({ name: "rahu-inbox-autopilot", args: { since: "$ARGUMENTS" /*, account
 (Default `since` = `2h` if no argument.)
 
 Report processed / drafted / tasked counts. Drafts sit in Gmail for review — RAHU
-does **not** send unless the user has explicitly moved `gmail_send_message` from
-`permissions.ask` to `allow`.
+never sends: no agent has a send tool, and the send-latch hook denies
+`mcp__google-workspace__send_gmail_message` and the hosted Gmail send / reply / forward tools.
 
 If Google tool calls fail, run `python3 .claude/memory/store.py doctor` and relay
 its findings instead of retrying blindly.

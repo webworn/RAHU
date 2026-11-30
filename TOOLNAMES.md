@@ -41,13 +41,13 @@ which only exist on one side).
 | Apply/remove labels | `modify_gmail_message_labels` | Gmail: `label_message`, `unlabel_message`, `label_thread`, `unlabel_thread` |
 | Create/manage a label | `manage_gmail_label` | Gmail: `create_label` |
 | Create draft | `draft_gmail_message` | Gmail: `create_draft` |
-| List drafts | (none granted; not needed) | Gmail: `list_drafts` |
-| SEND mail | `send_gmail_message` (guarded + ask-gated) | — hosted Gmail has NO send tool (drafts only, inherently safe) |
+| List drafts | (none granted; not needed) | Gmail: `list_drafts` (also: `get_draft`, `update_draft`, `delete_draft`) |
+| SEND mail | `send_gmail_message` (guarded + ask-gated) | Gmail: `send_message`, `reply`, `forward` (all three are caught by the send-latch hook matcher) |
 | Calendar read | `list_calendars`, `get_events` | Google_Calendar: `list_calendars`, `list_events`, `search_events`, `get_event` |
 | Calendar write | `manage_event` | Google_Calendar: `create_event`, `update_event` (also: `respond_to_event`, `suggest_time`, `delete_event`) |
 | Google Tasks | `list_tasks`, `get_task`, `manage_task` | — no hosted Tasks connector exists; fallback = checklist in the briefing Doc or a Gmail draft |
 | Doc create | `create_doc` | Google_Drive: `create_file` |
-| Doc read | `get_doc_content` | Google_Drive: `read_file_content`, `download_file_content` |
+| Doc read | `get_doc_content` (any Drive file: `get_drive_file_content`) | Google_Drive: `read_file_content`, `download_file_content` |
 | Doc update in place | `modify_doc_text` | — none on hosted (create-only) |
 | Sign in an account | `start_google_auth` (args `service_name` — display label only, one sign-in grants every enabled service — and `user_google_email`) | — (hosted: sign in via `/mcp`, one account per connector) |
 | Docs/Drive search | `search_docs`, `search_drive_files` | Google_Drive: `search_files` (also: `list_recent_files`, `get_file_metadata`) |
