@@ -369,6 +369,42 @@ def test_list_full_keeps_the_audit_timestamp(home):
     assert "ts:1790000000" in ok(run(home, "list", "--kind", "audit", "--full")).stdout
 
 
+def test_launcher_sh_loads_env(home):
+    # run-rahu.sh must PARSE .env (never execute it) with the same rules as run-rahu.ps1.
+    import shutil
+    repo = home / "repo"
+    repo.mkdir()
+    shutil.copy2(ROOT / "run-rahu.sh", repo / "run-rahu.sh")
+    env_lines = [
+        "# comment",
+        "T_A=plain",
+        'T_B="quoted value"',
+        "T_C='single quoted'",
+        "export T_D=exported",
+        "T_E=trailing # inline comment",
+        'T_F="has # hash"   # and comment',
+        "T_G=$(touch pwned)",
+        "",
+        "BROKEN LINE",
+        "T_H=crlf",
+    ]
+    (repo / ".env").write_bytes("\r\n".join(env_lines).encode("utf-8") + b"\r\n")  # CRLF on purpose
+    fake = home / "bin"
+    fake.mkdir()
+    (fake / "claude").write_bytes(
+        b'#!/usr/bin/env bash\n'
+        b'echo "A=[$T_A] B=[$T_B] C=[$T_C] D=[$T_D] E=[$T_E] F=[$T_F] H=[$T_H] ARGS=[$*] DIR=[$(basename "$PWD")]"\n')
+    env = dict(os.environ)
+    env["PATH"] = str(fake) + os.pathsep + env["PATH"]
+    p = subprocess.run(["bash", str(repo / "run-rahu.sh"), "/doctor", "x"], env=env, capture_output=True,
+                       text=True, encoding="utf-8", cwd=home)
+    assert p.returncode == 0, p.stderr
+    assert p.stdout.strip() == ("A=[plain] B=[quoted value] C=[single quoted] D=[exported] E=[trailing] "
+                                "F=[has # hash] H=[crlf] ARGS=[/doctor x] DIR=[repo]"), p.stdout
+    assert not (repo / "pwned").exists() and not (home / "pwned").exists(), ".env content was executed"
+    assert b"\r" not in (ROOT / "run-rahu.sh").read_bytes(), "run-rahu.sh has CRLF"
+
+
 if __name__ == "__main__":
     tests =[(n, f) for n, f in sorted(globals().items()) if n.startswith("test_") and callable(f)]
     failed = 0
