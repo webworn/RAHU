@@ -167,6 +167,9 @@ admin allows your OAuth client ID (Admin console → Security → API controls).
   browser. Set Chrome as default, or set a user variable
   `BROWSER` = `"C:\Program Files\Google\Chrome\Application\chrome.exe" %s` (the launcher
   does this when `BROWSER` is unset).
+- **Hooks need `bash`** (Git for Windows provides it). `.gitattributes` keeps the `.sh` hooks
+  LF even with `core.autocrlf=true` — a CRLF hook is a syntax error that blocks the tool
+  call. Hook paths use `$CLAUDE_PROJECT_DIR`, so they work from any working directory.
 - **Console encoding.** `store.py` forces UTF-8 output, so `/doctor`'s ✓/✗ marks print on
   cp1252 consoles.
 - **Tests.** Run all three with Python:

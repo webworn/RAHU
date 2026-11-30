@@ -1,0 +1,3 @@
+# Hook scripts run under bash; a CRLF checkout (core.autocrlf=true on Windows) turns
+# `set -uo pipefail\r` / `then\r` into syntax errors, and a hook that errors blocks the tool call.
+*.sh text eol=lf

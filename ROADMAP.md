@@ -93,7 +93,9 @@ Tasks connector (action items fall back to a Doc checklist or draft on that path
   on that path.
 
 ## 🟢 Low
-- **Windows-native portability.** Hooks are `.sh` (fine in WSL); ship `.cmd` equivalents
-  or note the requirement for native-Windows users.
+- **Windows-native portability.** Hooks are `.sh` and run under Git Bash (`bash` must be on
+  PATH; `.gitattributes` pins them to LF, hook paths use `$CLAUDE_PROJECT_DIR`, and the
+  guards check both `$HOME` and `$USERPROFILE`). Verified on Windows 11 + Git Bash. Native
+  `.cmd` equivalents are still not shipped; WSL's `bash.exe` would see a different `$HOME`.
 - **Prune stale Dimension references** — Dimension.dev wound down 2026-05-20; the
   comparisons in skills/workflows still read as if it were live.

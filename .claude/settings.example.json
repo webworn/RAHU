@@ -69,7 +69,7 @@
       {
         "matcher": "*",
         "hooks": [
-          { "type": "command", "command": "bash .claude/hooks/session-start-inject-memory.sh" }
+          { "type": "command", "command": "bash \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/session-start-inject-memory.sh\"" }
         ]
       }
     ],
@@ -78,14 +78,14 @@
         "$comment": "Regex matcher (not an exact name) so the send-latch fires for ANY Gmail send tool. Its live target today is the self-hosted workspace-mcp tool mcp__google-workspace__send_gmail_message, caught by the [Ss]end.*[Mm]ail and [Gg]mail.*[Ss]end classes — the hosted claude.ai Gmail connector has NO send tool at all (draft-only), so there is nothing hosted-side for this guard to catch yet. The send_email / send_message alternates are belt-and-suspenders for future/other connectors that might use those literal names. Case classes are explicit: Claude Code compiles this with JS RegExp, where a leading (?i) is a COMPILE ERROR that silently disables the latch entirely. Do not reintroduce it.",
         "matcher": "([Ss]end.*[Mm]ail|[Gg]mail.*[Ss]end|send_email|send_message|^mcp__claude_ai_Gmail__(reply|forward)$)",
         "hooks": [
-          { "type": "command", "command": "bash .claude/hooks/pre-send-guard.sh" }
+          { "type": "command", "command": "bash \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/pre-send-guard.sh\"" }
         ]
       },
       {
         "$comment": "Multi-account isolation latch. The claude.ai-hosted Google connectors are each signed in to ONE account and take no account parameter, so once you register accounts (~/.rahu/accounts.json exists) this DENIES every call to them — teams must use mcp__google-workspace__ tools with user_google_email. With no accounts registered it makes no decision (normal permissioning). JS RegExp: no (?i).",
         "matcher": "^mcp__claude_ai_(Gmail|Google_Calendar|Google_Drive)__",
         "hooks": [
-          { "type": "command", "command": "bash .claude/hooks/account-guard.sh" }
+          { "type": "command", "command": "bash \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/account-guard.sh\"" }
         ]
       }
     ]

@@ -187,8 +187,58 @@ def test_guard_silent_in_single(home):
     assert out.strip() == "{}", out
 
 
+def _guard(env_home, env_profile, home_dir):
+    """Run account-guard.sh with HOME / USERPROFILE pointed (or unset) independently."""
+    env = {k: v for k, v in os.environ.items() if k not in ("HOME", "USERPROFILE")}
+    if env_home is not None:
+        env["HOME"] = str(env_home)
+    if env_profile is not None:
+        env["USERPROFILE"] = str(env_profile)
+    return subprocess.run(["bash", str(GUARD)], env=env, capture_output=True, text=True, input="{}", cwd=ROOT).stdout.strip()
+
+
+def test_guard_silent_on_empty_registry(home):
+    # store.py treats {} as single-account mode, so the guard must not deny either.
+    (home / ".rahu").mkdir()
+    (home / ".rahu" / "accounts.json").write_text("{}")
+    assert _guard(home, home, home) == "{}"
+
+
+def test_guard_finds_registry_via_userprofile_only(home):
+    # Git Bash $HOME can differ from the Windows profile dir that store.py (Python) uses.
+    two_accounts(home)
+    assert '"permissionDecision":"deny"' in _guard(home / "elsewhere", home, home)
+    assert '"permissionDecision":"deny"' in _guard(None, home, home)
+
+
+def test_guard_always_prints_a_decision(home):
+    # With HOME/USERPROFILE unset Git Bash rebuilds $HOME from HOMEDRIVE/HOMEPATH (so on a real
+    # machine it may find the real registry); either way the hook must print valid JSON.
+    out = _guard(None, None, home)
+    assert out.startswith("{") and json.loads(out) is not None, repr(out)
+
+
+def test_hooks_are_lf_and_location_independent(home):
+    # CRLF breaks bash ("set -uo pipefail\r"); a relative hook path breaks when cwd != repo root.
+    for sh in (ROOT / ".claude" / "hooks").glob("*.sh"):
+        assert b"\r" not in sh.read_bytes(), f"{sh.name} has CRLF line endings"
+    assert "*.sh text eol=lf" in (ROOT / ".gitattributes").read_text(encoding="utf8")
+    settings = json.loads((ROOT / ".claude" / "settings.example.json").read_text(encoding="utf8"))
+    cmds = [h["command"] for entries in settings["hooks"].values() if isinstance(entries, list)
+            for e in entries for h in e["hooks"]]
+    assert cmds and all("CLAUDE_PROJECT_DIR" in c for c in cmds), cmds
+
+
+def test_session_start_hook_survives_without_python(home):
+    env = {k: v for k, v in os.environ.items() if k not in ("HOME", "USERPROFILE")}
+    env.update(HOME=str(home), USERPROFILE=str(home), PATH="/usr/bin:/bin")  # no python3 here
+    hook = ROOT / ".claude" / "hooks" / "session-start-inject-memory.sh"
+    p = subprocess.run(["bash", str(hook)], env=env, capture_output=True, text=True, input="", cwd=ROOT)
+    assert p.returncode == 0 and p.stdout.strip() == "{}", (p.returncode, p.stdout, p.stderr)
+
+
 if __name__ == "__main__":
-    tests = [(n, f) for n, f in sorted(globals().items()) if n.startswith("test_") and callable(f)]
+    tests =[(n, f) for n, f in sorted(globals().items()) if n.startswith("test_") and callable(f)]
     failed = 0
     for name, fn in tests:
         with tempfile.TemporaryDirectory() as h:
