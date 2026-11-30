@@ -53,6 +53,9 @@ const FAILCOUNT_SCHEMA = {
 
 const WINDOW = (args && args.window) || '1d'
 const POISON_THRESHOLD = 3
+// failcount keys are namespaced per workflow: catchup and autopilot both bump failcounts,
+// and a shared key would let one loop's failures poison (or clear) the other's messages.
+const FAILKEY = 'catchup:'
 
 // 1) Get the list of new messages (cheap, single triage agent labels them all).
 phase('Triage')
@@ -69,9 +72,11 @@ const digest = await teamAgent(
    3. EXCLUDE any message already carrying the RAHU processed marker — a cheap backstop in case
       the query-side watermark and reality ever drift.
    4. Recall poisoned ids: ${MEM} recall --kind failcount --k 20
+      Only facts whose key starts with "${FAILKEY}" belong to this workflow — ignore any other key
+      (e.g. "autopilot:..."). Strip that prefix to get the bare Gmail message id.
       EXCLUDE any message id with a recalled count >= ${POISON_THRESHOLD} from processing this pass
-      (list its id in \`skippedPoisoned\` instead of \`messages\`, so it stops holding the cursor
-      back). Return the counts you saw for ids present in that recall as \`failcounts\`.
+      (list its bare id in \`skippedPoisoned\` instead of \`messages\`, so it stops holding the cursor
+      back). Return the counts you saw for those ids as \`failcounts\`, keyed by the BARE id.
    5. Recall voice notes once: ${MEM} recall --kind voice --k 3 --max-chars 600
       Return that text verbatim as \`voiceFacts\` — the draft phase reuses it and must NOT recall
       voice itself.
@@ -138,10 +143,17 @@ if (cursorAdvances) {
 }
 for (const r of failed) {
   const nextCount = (Number(failcounts[r.id]) || 0) + 1
-  persistCmds.push(`${MEM} add --kind failcount --key ${r.id} --text "${nextCount}"`)
+  persistCmds.push(`${MEM} add --kind failcount --key "${FAILKEY}${r.id}" --text "${nextCount}"`)
   if (nextCount >= POISON_THRESHOLD) {
     say(`Message ${r.id} has now failed ${nextCount} times in a row — POISONED, will be skipped on future passes`)
   }
+}
+// Mirror image of the bump above: a message that had prior failures but drafted fine this
+// time is no longer poisoning anything, so drop its stale failcount instead of letting it
+// sit in the store (it would crowd the triage agent's `recall --k 20` window).
+const successIds = new Set(results.filter(r => r && r.ok && r.id).map(r => r.id))
+for (const id of Object.keys(failcounts).filter(id => successIds.has(id) && Number(failcounts[id]) > 0)) {
+  persistCmds.push(`${MEM} forget --kind failcount --key "${FAILKEY}${id}"`)
 }
 if (persistCmds.length) {
   await teamAgent(

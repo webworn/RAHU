@@ -36,12 +36,12 @@ const catchup = (messages, { failcounts = [], watermark = '', failIds = [] } = {
   check(r.result.drafted === 2 && r.result.draftsFailed === 1, `catchup: failed draft must not kill siblings (drafted ${r.result.drafted}, failed ${r.result.draftsFailed})`)
   const p = persist(r, 'cursor')
   check(/catchup:watermark --text "100"/.test(p), 'catchup: cursor must stop just before the first failure (100, not 300)')
-  check(/--kind failcount --key b --text "1"/.test(p), 'catchup: failed message gets failcount 1')
+  check(/--kind failcount --key "catchup:b" --text "1"/.test(p), 'catchup: failed message gets failcount 1 under the catchup: namespace')
 }
 {
   const r = await catchup([cMsg('b', 200)], { failcounts: [{ id: 'b', count: 2 }], failIds: ['b'] })
   check(r.logs.some(l => /POISONED/.test(l)), 'catchup: third consecutive failure must be logged POISONED')
-  check(/--key b --text "3"/.test(persist(r, 'cursor')), 'catchup: failcount persisted as 3')
+  check(/--key "catchup:b" --text "3"/.test(persist(r, 'cursor')), 'catchup: failcount persisted as 3')
 }
 {
   const r = await catchup([cMsg('a', 100), cMsg('c', 300)], { watermark: '50' })
@@ -52,6 +52,19 @@ const catchup = (messages, { failcounts = [], watermark = '', failIds = [] } = {
   check(!r.calls.some(c => c.opts.label === 'cursor'), 'catchup: nothing new -> no cursor write')
   const r2 = await catchup([cMsg('a', 100)], { watermark: '300' })
   check(!r2.calls.some(c => c.opts.label === 'cursor'), 'catchup: nothing newer than the cursor -> no cursor write')
+}
+{
+  // b failed twice before but drafts fine now: its stale failcount must be forgotten (and a
+  // message that never failed must produce no forget).
+  const r = await catchup([cMsg('a', 100), cMsg('b', 200)], { failcounts: [{ id: 'b', count: 2 }], watermark: '50' })
+  const p = persist(r, 'cursor')
+  check(/forget --kind failcount --key "catchup:b"/.test(p), 'catchup: success after earlier failures must forget the stale failcount')
+  check(!/forget --kind failcount --key "catchup:a"/.test(p), 'catchup: no forget for a message that never failed')
+}
+{
+  // A failed message must not be forgotten in the same pass it failed again.
+  const r = await catchup([cMsg('b', 200)], { failcounts: [{ id: 'b', count: 1 }], failIds: ['b'] })
+  check(!/forget /.test(persist(r, 'cursor')), 'catchup: a message that failed again must not be forgotten')
 }
 {
   const r = await catchup([cMsg('a', 100), cMsg('b', 200)], { failIds: ['b'] }, { account: ACCOUNT })
@@ -80,17 +93,17 @@ const autopilot = (messages, { failcounts = {}, watermark = '', failIds = [] } =
   check(r.result.drafted === 2 && r.result.draftsFailed === 1, `autopilot: failed draft must not kill siblings (drafted ${r.result.drafted}, failed ${r.result.draftsFailed})`)
   const p = persist(r, 'watermark')
   check(/autopilot:watermark --text "100"/.test(p), 'autopilot: watermark must stop just before the first failure (100, not 300)')
-  check(/--kind failcount --key "b" --text "1"/.test(p), 'autopilot: failed message gets failcount 1')
+  check(/--kind failcount --key "autopilot:b" --text "1"/.test(p), 'autopilot: failed message gets failcount 1 under the autopilot: namespace')
 }
 {
   const r = await autopilot([aMsg('b', 200)], { failcounts: { b: 2 }, failIds: ['b'] })
   check(r.logs.some(l => /poison threshold/.test(l)), 'autopilot: crossing the poison threshold must be logged')
-  check(/--key "b" --text "3"/.test(persist(r, 'watermark')), 'autopilot: failcount persisted as 3')
+  check(/--key "autopilot:b" --text "3"/.test(persist(r, 'watermark')), 'autopilot: failcount persisted as 3')
 }
 {
   // b failed before (count 2) but drafts fine this time: its stale failcount must be dropped.
   const r = await autopilot([aMsg('b', 200)], { failcounts: { b: 2 } })
-  check(/forget --kind failcount --key "b"/.test(persist(r, 'watermark')), 'autopilot: success after earlier failures must forget the stale failcount')
+  check(/forget --kind failcount --key "autopilot:b"/.test(persist(r, 'watermark')), 'autopilot: success after earlier failures must forget the stale failcount')
 }
 {
   const r = await autopilot([aMsg('a', 100), aMsg('c', 300)], { watermark: '50' })
@@ -107,6 +120,15 @@ const autopilot = (messages, { failcounts = {}, watermark = '', failIds = [] } =
   check(persist(r, 'watermark').includes('store.py --account work add --kind cursor'), 'autopilot: persisted watermark command must be --account scoped')
 }
 
+{
+  // Namespaces: the triage prompts tell each workflow to ignore the other's keys.
+  const c = await catchup([cMsg('a', 100)])
+  const a = await autopilot([aMsg('a', 100)])
+  const cp = c.calls.find(x => x.opts.label === 'triage').prompt
+  const ap = a.calls.find(x => x.opts.label === 'triage').prompt
+  check(cp.includes('"catchup:"') && cp.includes('ignore any other key'), 'catchup: triage prompt must restrict failcounts to the catchup: namespace')
+  check(ap.includes('"autopilot:"') && ap.includes('ignore any other key'), 'autopilot: triage prompt must restrict failcounts to the autopilot: namespace')
+}
 if (failures.length) {
   console.log(`FAIL — ${failures.length} problem(s)`)
   for (const f of failures) console.log(`  - ${f}`)

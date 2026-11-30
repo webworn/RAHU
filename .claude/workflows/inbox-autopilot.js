@@ -31,6 +31,9 @@ const say = (msg) => log(ACCOUNT ? `[${ACCOUNT.name}] ${msg}` : msg)
 // since triage does the actual exclusion) and the workflow's own threshold-crossed log —
 // bump it here and both sides move together instead of silently drifting apart.
 const POISON_THRESHOLD = 3
+// failcount keys are namespaced per workflow (see catchup.js FAILKEY): a shared key would let
+// catchup's failures poison, or clear, autopilot's messages.
+const FAILKEY = 'autopilot:'
 
 const MSG_SCHEMA = {
   type: 'object',
@@ -88,10 +91,12 @@ const digest = await teamAgent(
       matching \`after:<epoch-seconds>\` — this filters at the Gmail query level so already-processed mail is
       never even fetched. If no watermark exists yet, fall back to \`newer_than:${SINCE}\`.
    3. Recall fail counts: ${MEM} recall --kind failcount --k 20
-      (each is a message id and how many times it has failed to draft). EXCLUDE any message whose count is
-      >= ${POISON_THRESHOLD} from the messages you return — put its id in skippedPoisoned instead, so a
+      (each is a message id and how many times it has failed to draft). Only facts whose key starts with
+      "${FAILKEY}" belong to this workflow — ignore any other key (e.g. "catchup:..."); strip that prefix
+      to get the bare Gmail message id. EXCLUDE any message whose count is
+      >= ${POISON_THRESHOLD} from the messages you return — put its bare id in skippedPoisoned instead, so a
       message that can never draft successfully stops pinning the cursor forever. Return whatever counts
-      you saw as failcounts.
+      you saw as failcounts, keyed by the BARE id.
    4. Recall the voice profile ONCE for this whole pass: ${MEM} recall --kind voice --k 3 --max-chars 600
       Return that text verbatim as voiceFacts — this replaces every downstream drafter recalling it individually.
    5. Consider ONLY messages not already carrying the RAHU processed marker. Exclude everything already
@@ -170,8 +175,8 @@ const staleFailcountIds = Object.keys(failcounts).filter(id => successIds.has(id
 
 const persistCommands = [
   ...(cursorAdvances ? [`${MEM} add --kind cursor --key autopilot:watermark --text "${newMark}"`] : []),
-  ...failcountUpdates.map(({ id, count }) => `${MEM} add --kind failcount --key "${id}" --text "${count}"`),
-  ...staleFailcountIds.map(id => `${MEM} forget --kind failcount --key "${id}"`),
+  ...failcountUpdates.map(({ id, count }) => `${MEM} add --kind failcount --key "${FAILKEY}${id}" --text "${count}"`),
+  ...staleFailcountIds.map(id => `${MEM} forget --kind failcount --key "${FAILKEY}${id}"`),
 ]
 
 // Nothing to persist: no cursor progress beyond what triage already recalled, no newly-
