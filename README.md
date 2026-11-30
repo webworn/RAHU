@@ -137,7 +137,15 @@ Google rejects it). So:
    cd <repo>
    .\run-rahu.ps1        # blocked? powershell -ExecutionPolicy Bypass -File .\run-rahu.ps1
    ```
-   (macOS/Linux: `set -a; . ./.env; set +a; claude`.) Setting Windows *user* environment
+   Run it in a normal terminal *before* Claude Code starts — typing it into a Claude prompt
+   does nothing. On **macOS / Linux** use the shell twin instead (it parses `.env` the same
+   way and never executes it):
+   ```bash
+   cd <repo>
+   ./run-rahu.sh         # or: bash run-rahu.sh — arguments are passed on to `claude`
+   ```
+   To open sign-in pages in a specific browser, export `BROWSER` first (macOS example:
+   `export BROWSER='open -a "Google Chrome" %s'`). Setting Windows *user* environment
    variables also works, but only for programs started afterwards from a fresh
    Explorer/terminal — an already-open VS Code or Windows Terminal keeps the old environment.
 3. **Register and sign in the account** (one per Gmail / company address):
