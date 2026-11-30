@@ -172,6 +172,17 @@ for f in sorted((ROOT / ".claude" / "agents").glob("*.md")):
     tools = m.group(1) if m else ""
     check(not re.search(r"\b(Agent|SendMessage|Task)\b", tools), f"{f.name} grants an agent-messaging tool: {tools}")
 
+# Hygiene: settings.json is a local opt-in copy; /loop takes a positional interval; no $comment
+# key inside `hooks` (it must hold only event -> matcher lists); /stats must see the full audit line.
+gi = (ROOT / ".gitignore").read_text(encoding="utf8")
+for needed in (".env", ".claude/settings.json", ".claude/settings.local.json"):
+    check(needed in gi.splitlines(), f".gitignore lacks {needed}")
+check(not [k for k in settings["hooks"] if k.startswith("$")], "settings.example.json: $comment key inside hooks")
+for doc in ["README.md", *(f".claude/commands/{c}.md" for c in ("label", "autopilot", "catchup", "briefing", "recalibrate"))]:
+    check("--interval" not in (ROOT / doc).read_text(encoding="utf8"), f"{doc}: /loop --interval is not the documented form (use /loop 10m /cmd)")
+check("--full" in (ROOT / ".claude" / "commands" / "stats.md").read_text(encoding="utf8"),
+      "stats.md lists the audit trail without --full, so list cuts the ts: off")
+
 if failures:
     print(f"FAIL — {len(failures)} problem(s)")
     for f in dict.fromkeys(failures):

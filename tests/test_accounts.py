@@ -362,6 +362,13 @@ def test_doctor_requires_hooks_to_be_registered(home):
     assert mod._hook_registered(ROOT / ".claude" / "settings.example.json", "pre-send-guard")
 
 
+def test_list_full_keeps_the_audit_timestamp(home):
+    text = "+Finance/Invoices; from:a-long-supplier-domain.example.com; to:someone-else; ts:1790000000"
+    ok(run(home, "add", "--kind", "audit", "--key", "m1", "--text", text))
+    assert "ts:1790000000" not in ok(run(home, "list", "--kind", "audit")).stdout  # truncated at 80
+    assert "ts:1790000000" in ok(run(home, "list", "--kind", "audit", "--full")).stdout
+
+
 if __name__ == "__main__":
     tests =[(n, f) for n, f in sorted(globals().items()) if n.startswith("test_") and callable(f)]
     failed = 0

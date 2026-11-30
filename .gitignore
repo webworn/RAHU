@@ -2,3 +2,7 @@
 .env
 .env.*
 !.env.example
+
+# Your local opt-in copy of settings.example.json (and personal overrides) — not shared
+.claude/settings.json
+.claude/settings.local.json

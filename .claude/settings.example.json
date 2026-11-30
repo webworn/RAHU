@@ -61,10 +61,10 @@
     ],
     "deny": []
   },
+  "$comment_hooks": "Optional. Enable by copying into settings.json. SessionStart injects a compact memory digest so agents start context-aware for ~0 extra tokens. PreToolUse on send is a belt-and-suspenders guard.",
   "$comment_permissions": "SAFETY POSTURE: RAHU drafts, labels, and prepares — it never sends mail or writes calendar events without a human OK. Reads, label ops, task management, doc create/read/update/search, drive search/read/create, and draft creation (both connector families) are silent/allowed. The only send tool that exists anywhere, mcp__google-workspace__send_gmail_message, always asks — hosted Gmail has no send tool at all, so it is inherently draft-only. Calendar writes (mcp__google-workspace__manage_event, mcp__claude_ai_Google_Calendar__create_event / update_event) always ask too. This mirrors Dimension's review-and-send default. There is deliberately no auto-send: even with 'allow' the send-latch hook (pre-send-guard.sh) denies every send, and creating .claude/memory/AUTOSEND_ENABLED only downgrades that deny to an ask-per-send.",
 
   "hooks": {
-    "$comment_hooks": "Optional. Enable by copying into settings.json. SessionStart injects a compact memory digest so agents start context-aware for ~0 extra tokens. PreToolUse on send is a belt-and-suspenders guard.",
     "SessionStart": [
       {
         "matcher": "*",

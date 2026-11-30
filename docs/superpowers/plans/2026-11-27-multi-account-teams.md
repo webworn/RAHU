@@ -60,7 +60,7 @@ every memory command. A PreToolUse hook blocks the single-account hosted connect
 
 ### Task 2: Google side + hosted-connector guard
 
-**Files:** Modify `.mcp.json`, `TOOLNAMES.md`, `.claude/settings.example.json`; Create `.claude/hooks/account-guard.sh`; Test: `tests/test_accounts.py`, `tests/test_team_workflows.mjs` (matcher).
+**Files:** Modify `.mcp.json`, `TOOLNAMES.md`, `.claude/settings.example.json`; Create `.claude/hooks/account-guard.sh`; Test: `tests/test_accounts.py`, `tests/test_team_workflows.py` (matcher).
 
 - [ ] Step 1: tests — `test_guard_denies_in_multi` (registry → stdout has `"permissionDecision":"deny"`), `test_guard_silent_in_single` (→ `{}`); mjs: settings matcher compiles as `new RegExp`, matches `mcp__claude_ai_Gmail__search_threads`, `mcp__claude_ai_Google_Calendar__list_events`, `mcp__claude_ai_Google_Drive__create_file`; not `mcp__google-workspace__search_gmail_messages`.
 - [ ] Step 2: implement: guard (deny reason: `RAHU multi-account mode: the claude.ai Google connectors are tied to one account. Use mcp__google-workspace__ tools with user_google_email.`); matcher `^mcp__claude_ai_(Gmail|Google_Calendar|Google_Drive)__`; `.mcp.json` → `${USER_GOOGLE_EMAIL:-}`; TOOLNAMES row for `start_google_auth`.
@@ -68,13 +68,13 @@ every memory command. A PreToolUse hook blocks the single-account hosted connect
 
 ### Task 3: Workflow team binding
 
-**Files:** Modify all 5 `.claude/workflows/*.js`; Create `tests/test_team_workflows.mjs`.
+**Files:** Modify all 5 `.claude/workflows/*.js`; Create `tests/test_team_workflows.py` (static checks; the JS DSL can't run in Python).
 
 **Interfaces — Consumes:** `args.account = {name, email}`. **Produces:** `teamAgent(prompt, opts)`, `MEM`, `say(msg)`, `ACC`.
 
 - [ ] Step 1: test — for each workflow, with `args.account={name:'work',email:'me@work.example'}` and a label-keyed fake that drives every branch (messages needing reply+task, one flagged draft): every prompt starts `TEAM work — Google account me@work.example`, every `store.py` mention is `store.py --account work`, no prompt contains `other@personal.example`, `result.account === 'work'`, every log starts `[work] `. Without `args.account`: no prompt contains `TEAM `, no `--account`, `result.account` undefined. Plus lint: no `.claude/agents/*.md` `tools:` line contains `Agent` or `SendMessage`.
 - [ ] Step 2: FAIL. Step 3: implement — preamble block after `meta` (throws if `args.account` lacks name/email); `agent(` → `teamAgent(`; literal `python3 .claude/memory/store.py` → `${MEM}`; `log(` → `say(`; top-level `return {` → `return { ...ACC,`.
-- [ ] Step 4: PASS (and `node tests/mock-workflow-harness.mjs` still PASS). Commit.
+- [ ] Step 4: PASS (and `python3 tests/test_workflow_behavior.py` (runs `tests/test_workflow_behavior.mjs` through `tests/mock-workflow-harness.mjs`) still PASS). Commit.
 
 ### Task 4: Commands, agents, skill, session hook
 

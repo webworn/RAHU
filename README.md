@@ -114,7 +114,7 @@ one account each, so RAHU blocks them once you add an account.
    ```
    /learn work          /learn personal
    /label work 1d       /briefing personal       /catchup all      ← all = each account separately, in turn
-   /loop --interval 10m /label all 15m
+   /loop 10m /label all 15m
    ```
 
 ### Adding a Gmail account in a new session
@@ -206,7 +206,7 @@ workflow hands work between them (design: `docs/superpowers/specs/2026-11-27-mul
 
 Want it always-on? Keep a session open and run:
 ```
-/loop --interval 10m /label 15m
+/loop 10m /label 15m
 ```
 It re-labels new mail every 10 minutes — and thanks to a cursor pushed into the Gmail
 query itself, each pass reads only genuinely-new mail instead of re-fetching the window.

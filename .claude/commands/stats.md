@@ -18,15 +18,16 @@ memory store.
 
 ```bash
 python3 .claude/memory/store.py stats
-python3 .claude/memory/store.py list --kind audit --limit 500
+python3 .claude/memory/store.py list --kind audit --limit 500 --full
 ```
 
 If the `audit` list is empty, tell the user the audit trail starts accruing after the
 next `/label` or `/catchup` run, and stop there.
 
-Otherwise, each audit line looks like `[id] audit key +Label; from:sender-domain; ts:epoch`.
+Otherwise, each audit line looks like `[id] audit key +Label; from:sender-domain; ts:<epoch seconds>`.
 From it:
-- Keep only lines whose `ts:<epoch>` falls within the last 7 days (now − 7×86400).
+- Keep only lines whose `ts:` falls within the last 7 days (now − 7×86400 seconds). A 13-digit
+  value is milliseconds — divide by 1000 first.
 - Count how many kept lines there are → messages labeled in the window.
 - Tally labels that appear after a leading `+` and report the top few.
 - Pull `by_kind` from the `stats` output for overall memory totals (unfiltered by time).

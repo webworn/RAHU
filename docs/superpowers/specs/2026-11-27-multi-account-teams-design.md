@@ -86,8 +86,8 @@ account every command runs on.
     clones may share that file via `RAHU_MEMORY_DB`. Rejects duplicate names/emails.
   - `accounts list` — JSON: name, email, fact count, signed-in (credentials file present).
   - `accounts remove <name>` — unregisters; **keeps** the DB on disk and prints its path.
-  - `accounts resolve <name|email|all>` — prints `[{name,email}]` or exits 2 with the
-    registered list. Commands use this to resolve their first argument.
+  - `accounts resolve [token]` — prints `{mode, accounts:[{name,email,team}], consumed}` or exits 2
+    with the registered list; `consumed` says whether the token was an account. Commands use this to resolve their first argument.
 - `--account <name|email>` on every data subcommand (`add recall list forget stats
   reindex`). When given, it selects that account's DB and wins over `RAHU_MEMORY_DB`.
 - **Fail-closed:** registry exists + no `--account` → exit 2:

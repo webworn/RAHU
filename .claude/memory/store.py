@@ -26,10 +26,15 @@ Design
       contact    - per-person facts (role, relationship, last topic)
       deal       - CRM / pipeline / IC-memo context
       pref       - standing user preferences ("never auto-send to investors").
-                   USER-FACING: injected into every session as "Standing prefs" by
-                   session-start-inject-memory.sh, so keep machine bookkeeping OUT of it.
+                   USER-FACING (retired labels, silent apply, forced mappings) — keep
+                   machine bookkeeping OUT of it; that is what `cursor`/`failcount` are for.
+                   (The session-start hook injects only account names in multi-account mode.)
       thread     - durable summary of a long email thread (so we don't re-read it)
       labelmap   - the user's learned label STRUCTURE (which group is pick-one)
+      audit      - one line per label RAHU applied (`+Label; from:domain; ts:<epoch s>`),
+                   read by /stats and /recalibrate.
+      failcount  - per-message failure counters (`catchup:<id>` / `autopilot:<id>`) behind the
+                   poison-message cap; cleared again after a later success.
       cursor     - internal bookkeeping (e.g. autopilot:watermark). Deliberately its own
                    kind: it used to squat in `pref`, where it was surfaced to every agent
                    as if it were a standing user preference.
@@ -38,7 +43,7 @@ CLI (stable contract — agents call these via Bash)
 --------------------------------------------------
   add      --kind K --key NAME --text "FACT" [--source URL] [--weight 1.0]
   recall   --kind K [--query "..."] [--key NAME] [--k 6] [--max-chars 1200]
-  list     [--kind K] [--limit 50]
+  list     [--kind K] [--limit 50] [--full]   (--full: don't cut text at 80 chars)
   forget   --id N            |  --kind K --key NAME
   stats
   reindex                    - compute embeddings for rows still missing one
@@ -535,7 +540,7 @@ def cmd_recall(a):
 
 def cmd_list(a):
     with _conn() as c:
-        q = "SELECT id,kind,key,substr(text,1,80),updated FROM facts"
+        q = "SELECT id,kind,key," + ("text" if a.full else "substr(text,1,80)") + ",updated FROM facts"
         args = ()
         if a.kind:
             q += " WHERE kind=?"
@@ -766,6 +771,7 @@ def main():
 
     l = sub.add_parser("list", parents=[acct]); l.add_argument("--kind")
     l.add_argument("--limit", type=int, default=50)
+    l.add_argument("--full", action="store_true", help="do not truncate fact text")
     l.set_defaults(fn=cmd_list)
 
     f = sub.add_parser("forget", parents=[acct]); f.add_argument("--id", type=int)

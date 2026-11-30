@@ -36,6 +36,6 @@ Agent({ subagent_type: "inbox-triage",
         prompt: "Label new Gmail (newer_than:<window>) dynamically per the email-triage skill: fetch the live label list, load the learned labelmap/tagging/pref from memory, apply matching deterministic rules, then judge the rest. Apply the learned pick-one group exactly once (removing any prior label from it) + the learned multi-select categories. Honor learned prefs (retired labels, silent apply). Mark processed. Apply silently. Return a one-line-per-email summary." })
 ```
 
-Present the per-email summary for spot-checking. Always-on: `/loop --interval 10m /label 15m`
-(or `/loop --interval 10m /label all 15m` to keep every account labeled, each by its own team).
+Present the per-email summary for spot-checking. Always-on: `/loop 10m /label 15m`
+(or `/loop 10m /label all 15m` to keep every account labeled, each by its own team).
 After live runs, the agent persists new rules it learned, so accuracy improves over time.

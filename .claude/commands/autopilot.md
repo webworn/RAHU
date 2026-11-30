@@ -33,8 +33,8 @@ its findings instead of retrying blindly.
 For continuous operation the user types:
 
 ```
-/loop --interval 15m /autopilot 20m        # single account
-/loop --interval 15m /autopilot all 20m    # every account, each its own team
+/loop 15m /autopilot 20m        # single account
+/loop 15m /autopilot all 20m    # every account, each its own team
 ```
 
 That re-runs this pass every 15 minutes over the last 20 minutes of mail. When the

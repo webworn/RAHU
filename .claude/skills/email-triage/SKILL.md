@@ -41,7 +41,7 @@ For each new message, choose only from labels that actually exist in the fetched
 - **Audit trail (silent, local bookkeeping — not a Gmail write)**: after each label change
   is applied, record it so `/stats` and the correction loop have something to diff against:
   ```bash
-  python3 .claude/memory/store.py add --kind audit --key "<message-id>" --text "<+Label / -Label>; from:<sender-domain>; ts:<epoch>"
+  python3 .claude/memory/store.py add --kind audit --key "<message-id>" --text "<+Label / -Label>; from:<sender-domain>; ts:<epoch seconds>"
   ```
   One fact per message (`add` upserts on key, so re-processing just refreshes it).
   Distilled only — never the subject or body, per this repo's send-guard privacy rule:
