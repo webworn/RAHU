@@ -35,11 +35,11 @@ phase('Learn')
 const settle = (p) => p.then(v => ({ ok: true, v }), e => ({ ok: false, e: String(e) }))
 const [voice, tagging] = await parallel([
   () => settle(teamAgent(
-    `Learn the user's WRITING VOICE per the memory-curator skill. Sample ~30 recent Sent messages spanning audiences (in:sent newer_than:90d). Distill greeting/sign-off/tone/length/emoji patterns PER AUDIENCE and write each as a 'voice' fact to the store (add --kind voice). Do not store raw emails. Return a short list of the patterns learned.`,
+    `Learn the user's WRITING VOICE per the memory-curator agent's instructions. Sample ~30 recent Sent messages spanning audiences (in:sent newer_than:90d). Distill greeting/sign-off/tone/length/emoji patterns PER AUDIENCE and write each as a 'voice' fact to the store (add --kind voice). Do not store raw emails. Return a short list of the patterns learned.`,
     { agentType: 'memory-curator', label: 'learn:voice', phase: 'Learn' }
   )),
   () => settle(teamAgent(
-    `Learn the user's TAGGING conventions per the memory-curator skill.
+    `Learn the user's TAGGING conventions per the memory-curator agent's instructions.
      1. Fetch the user's LIVE Gmail label list — the only source of truth for what labels exist.
      2. REQUIRED: write the label STRUCTURE as a single labelmap fact. /label preflights
         \`recall --kind labelmap\` and refuses to run if it is missing, so skipping this

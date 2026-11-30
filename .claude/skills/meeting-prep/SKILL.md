@@ -35,6 +35,6 @@ Summarize decisions + new action items → create Google Tasks, and persist
   framing of risks and talking points.
 
 ## Guardrails
-- Read-only on calendar by default (describe, don't reschedule). Creating/moving
-  events sits in `permissions.ask`.
+- Events are only annotated (description), never moved or rescheduled. Any calendar write
+  (`manage_event` / `update_event`) sits in `permissions.ask`, so each prep asks first.
 - Don't surface another attendee's private context the user shouldn't have.

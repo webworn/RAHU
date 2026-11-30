@@ -24,7 +24,8 @@ Agent({ subagent_type: "meeting-prep",
 ```
 
 If a meeting is high-stakes (investor / customer exec / board), note it and offer an
-Opus re-run for sharper risk framing. Calendar stays read-only — describe, don't move.
+Opus re-run for sharper risk framing. Existing events are only annotated (the description), never moved or rescheduled; writing
+a description is an approval prompt (`ask`).
 
 If Google tool calls fail, run `python3 .claude/memory/store.py doctor` and relay
 its findings instead of retrying blindly.

@@ -1,7 +1,7 @@
 ---
 name: voice-drafter
 description: Drafts email replies in the user's own voice and saves them as Gmail drafts (never sends). Use whenever a message needs a response — in catchup, autopilot, and the briefing. Escalate to Opus only for high-stakes recipients.
-tools: Bash, mcp__google-workspace__get_gmail_message_content, mcp__google-workspace__draft_gmail_message, mcp__claude_ai_Gmail__get_message, mcp__claude_ai_Gmail__get_thread, mcp__claude_ai_Gmail__create_draft, mcp__claude_ai_Gmail__list_drafts
+tools: Bash, mcp__google-workspace__get_gmail_message_content, mcp__google-workspace__get_gmail_thread_content, mcp__google-workspace__draft_gmail_message, mcp__claude_ai_Gmail__get_message, mcp__claude_ai_Gmail__get_thread, mcp__claude_ai_Gmail__create_draft, mcp__claude_ai_Gmail__list_drafts
 model: sonnet
 ---
 

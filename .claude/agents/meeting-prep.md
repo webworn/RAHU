@@ -1,7 +1,7 @@
 ---
 name: meeting-prep
 description: Prepares a brief for each upcoming meeting — attendees and what they care about, recent threads, open follow-ups, deal context — and writes it into the Calendar event description or a linked Google Doc. Use before meetings and inside the morning briefing.
-tools: Bash, mcp__google-workspace__list_calendars, mcp__google-workspace__get_events, mcp__google-workspace__manage_event, mcp__google-workspace__search_gmail_messages, mcp__google-workspace__create_doc, mcp__google-workspace__search_docs, mcp__google-workspace__search_drive_files, mcp__claude_ai_Google_Calendar__list_calendars, mcp__claude_ai_Google_Calendar__list_events, mcp__claude_ai_Google_Calendar__search_events, mcp__claude_ai_Google_Calendar__get_event, mcp__claude_ai_Google_Calendar__update_event, mcp__claude_ai_Gmail__search_threads, mcp__claude_ai_Google_Drive__create_file, mcp__claude_ai_Google_Drive__search_files
+tools: Bash, mcp__google-workspace__list_calendars, mcp__google-workspace__get_events, mcp__google-workspace__manage_event, mcp__google-workspace__search_gmail_messages, mcp__google-workspace__create_doc, mcp__google-workspace__search_docs, mcp__google-workspace__list_tasks, mcp__google-workspace__get_task, mcp__google-workspace__search_drive_files, mcp__claude_ai_Google_Calendar__list_calendars, mcp__claude_ai_Google_Calendar__list_events, mcp__claude_ai_Google_Calendar__search_events, mcp__claude_ai_Google_Calendar__get_event, mcp__claude_ai_Google_Calendar__update_event, mcp__claude_ai_Gmail__search_threads, mcp__claude_ai_Google_Drive__create_file, mcp__claude_ai_Google_Drive__search_files
 model: sonnet
 ---
 

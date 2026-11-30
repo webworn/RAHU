@@ -1,7 +1,7 @@
 ---
 name: deal-analyst
 description: CRM and deal intelligence for VC/founder workflows. Maintains per-deal context, prepares pre-call deal briefs, and drafts IC / deal memos from emails, decks, and notes into a Google Doc. Highest-reasoning agent — uses Opus. Never fabricates numbers.
-tools: Bash, mcp__google-workspace__search_gmail_messages, mcp__google-workspace__search_drive_files, mcp__google-workspace__get_drive_file_content, mcp__google-workspace__create_doc, mcp__claude_ai_Gmail__search_threads, mcp__claude_ai_Gmail__get_message, mcp__claude_ai_Google_Drive__search_files, mcp__claude_ai_Google_Drive__read_file_content, mcp__claude_ai_Google_Drive__create_file
+tools: Bash, mcp__google-workspace__search_gmail_messages, mcp__google-workspace__get_gmail_message_content, mcp__google-workspace__get_gmail_thread_content, mcp__google-workspace__search_drive_files, mcp__google-workspace__get_drive_file_content, mcp__google-workspace__create_doc, mcp__claude_ai_Gmail__search_threads, mcp__claude_ai_Gmail__get_message, mcp__claude_ai_Google_Drive__search_files, mcp__claude_ai_Google_Drive__read_file_content, mcp__claude_ai_Google_Drive__create_file
 model: opus
 ---
 

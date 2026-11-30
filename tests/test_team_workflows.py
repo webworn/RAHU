@@ -125,6 +125,47 @@ for doc in ["README.md", "ROADMAP.md", "TOOLNAMES.md", ".claude/skills/draft-in-
                 r"literally has no send tool", r"sending is impossible", r"inherently safe"):
         check(not re.search(bad, text), f"{doc}: stale claim that hosted Gmail cannot send ({bad})")
 
+# Tool-name lint: TOOLNAMES.md rule "never reference a Google tool that isn't listed". Every
+# mcp__ tool an agent is granted, or settings allow/ask, must have its bare name documented.
+toolnames = (ROOT / "TOOLNAMES.md").read_text(encoding="utf8")
+documented = set(re.findall(r"`([a-z][a-z0-9_]+)`", toolnames))
+
+
+def bare(tool):
+    return tool.split("__", 2)[2] if tool.count("__") >= 2 else tool
+
+
+def check_known(tool, where):
+    if tool.startswith("mcp__google-workspace__") or tool.startswith("mcp__claude_ai_"):
+        check(bare(tool) in documented, f"{where}: {tool} is not documented in TOOLNAMES.md")
+
+
+for f in sorted((ROOT / ".claude" / "agents").glob("*.md")):
+    m = re.search(r"^tools:(.*)$", f.read_text(encoding="utf8"), re.M)
+    for t in [x.strip() for x in (m.group(1) if m else "").split(",") if x.strip()]:
+        check_known(t, f.name)
+for t in settings["permissions"]["allow"] + settings["permissions"]["ask"]:
+    check_known(t, "settings.example.json permissions")
+
+# Capability lint: an agent's prompt must not rely on tools it was not granted.
+def tools_of(name):
+    m = re.search(r"^tools:(.*)$", (ROOT / ".claude" / "agents" / f"{name}.md").read_text(encoding="utf8"), re.M)
+    return {x.strip() for x in m.group(1).split(",")}
+
+
+W = "mcp__google-workspace__"
+for name in ("voice-drafter", "voice-drafter-opus", "memory-curator", "deal-analyst"):
+    check(W + "get_gmail_thread_content" in tools_of(name), f"{name} cannot read a thread in team (workspace) mode")
+check({W + "list_tasks", W + "get_task"} <= tools_of("meeting-prep"), "meeting-prep cannot read Tasks (its skill asks for open follow-ups)")
+check(W + "manage_gmail_label" in tools_of("inbox-triage"), "inbox-triage cannot create the processed-marker label in team mode")
+check("create_label" in " ".join(tools_of("inbox-triage")), "inbox-triage cannot create the processed-marker label on the hosted path")
+for name in ("voice-drafter", "voice-drafter-opus"):
+    check(not any(("delete_draft" in t or "update_draft" in t) for t in tools_of(name)), f"{name} unexpectedly has draft delete/update")
+opus_prompt = (ROOT / ".claude" / "agents" / "voice-drafter-opus.md").read_text(encoding="utf8")
+check("replacing the sonnet-tier draft" not in opus_prompt, "voice-drafter-opus is told to replace a draft but has no tool to")
+check("replace the existing Gmail draft" not in (ROOT / ".claude" / "workflows" / "morning-briefing.js").read_text(encoding="utf8"),
+      "morning-briefing tells the Opus drafter to replace a draft it cannot replace")
+
 # Protocol lint (§4.1): no team agent may start or message another agent.
 for f in sorted((ROOT / ".claude" / "agents").glob("*.md")):
     m = re.search(r"^tools:(.*)$", f.read_text(encoding="utf8"), re.M)

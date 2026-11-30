@@ -1,7 +1,7 @@
 ---
 name: memory-curator
 description: Learns the user's writing voice and Gmail tagging conventions from their email trails (Sent mail + existing labels) and distills them into the local memory store. Run by /learn and periodically by autopilot. This is what makes RAHU sound like the user and tag like the user — dynamically.
-tools: Bash, mcp__google-workspace__search_gmail_messages, mcp__google-workspace__get_gmail_message_content, mcp__google-workspace__list_gmail_labels, mcp__claude_ai_Gmail__search_threads, mcp__claude_ai_Gmail__get_message, mcp__claude_ai_Gmail__get_thread, mcp__claude_ai_Gmail__list_labels
+tools: Bash, mcp__google-workspace__search_gmail_messages, mcp__google-workspace__get_gmail_message_content, mcp__google-workspace__get_gmail_thread_content, mcp__google-workspace__list_gmail_labels, mcp__claude_ai_Gmail__search_threads, mcp__claude_ai_Gmail__get_message, mcp__claude_ai_Gmail__get_thread, mcp__claude_ai_Gmail__list_labels
 model: sonnet
 ---
 

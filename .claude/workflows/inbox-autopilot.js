@@ -129,7 +129,7 @@ const settle = (p) => p.then(v => ({ ok: true, v }), e => ({ ok: false, e: Strin
 const [draftResults, tasks] = await parallel([
   () => parallel(toReply.map(m => () => settle(
     // NOTE: deliberately no "skip if a draft already exists" clause — voice-drafter has
-    // no drafts-list tool, so that instruction was unexecutable theatre. Dedup is the
+    // no drafts-list tool on the workspace path (hosted has list_drafts, but a team may not use it), so that instruction was unexecutable theatre. Dedup is the
     // watermark + processed marker below, which are real.
     teamAgent(`Autopilot draft: reply in the user's voice to Gmail id ${m.id} ("${m.subject}" from ${m.sender}).
 General voice profile, recalled once this pass: ${voiceFacts || '(none recalled — use a neutral, professional tone)'}

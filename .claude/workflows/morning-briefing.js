@@ -133,8 +133,8 @@ if (flagged.length) {
     teamAgent(
       `Re-draft Gmail message id ${d.id} — "${d.subject}" from ${d.sender} — with extra care. The
        sonnet-tier draft flagged this recipient as high-stakes (investor/board/lawyer or similar).
-       Recall voice + contact context first, then replace the existing Gmail draft on the thread
-       with an improved version. Return {id, gist}.`,
+       Recall voice + contact context first, then save an improved draft on the thread as a NEW
+       Gmail draft (you cannot delete the sonnet draft). Start the gist with "supersedes sonnet draft:". Return {id, gist}.`,
       { agentType: 'voice-drafter-opus', label: `opus-redraft:${d.sender}`, phase: 'Act', schema: DRAFT_SCHEMA }
     )
   ).then(r => ({ ...r, id: d.id, sender: d.sender, subject: d.subject }))))

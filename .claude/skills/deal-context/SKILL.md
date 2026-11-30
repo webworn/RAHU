@@ -19,8 +19,8 @@ Recall before any call/memo: `recall --kind deal --query "<company>"`.
 
 ## Pre-call deal brief
 Same shape as meeting-prep but deal-first: stage, last conversation, what changed
-since, open asks, the one decision this call should reach. Goes into the Calendar
-event or the briefing.
+since, open asks, the one decision this call should reach. Goes into a Google Doc (or the
+briefing); this agent has no calendar write tool, so /prep is what annotates the event.
 
 ## IC / deal memo (the Dimension "IC memo" feature)
 1. Gather inputs: stored `deal`/`contact`/`thread` facts; recent threads
