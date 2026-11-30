@@ -24,7 +24,8 @@ def run(home, *args, stdin=None):
     env["HOME"] = str(home)
     env["USERPROFILE"] = str(home)  # Windows: Path.home() ignores HOME, which would leak into the real ~/.rahu
     cmd = ["bash", str(GUARD)] if args and args[0] == "GUARD" else [sys.executable, str(STORE), *args]
-    return subprocess.run(cmd, env=env, capture_output=True, text=True, input=stdin, cwd=ROOT)
+    return subprocess.run(cmd, env=env, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                          input=stdin, cwd=ROOT)  # store.py emits UTF-8; the default would be cp1252 on Windows
 
 
 def ok(p):
@@ -235,6 +236,130 @@ def test_session_start_hook_survives_without_python(home):
     hook = ROOT / ".claude" / "hooks" / "session-start-inject-memory.sh"
     p = subprocess.run(["bash", str(hook)], env=env, capture_output=True, text=True, input="", cwd=ROOT)
     assert p.returncode == 0 and p.stdout.strip() == "{}", (p.returncode, p.stdout, p.stderr)
+
+
+def test_reserved_and_malformed_names(home):
+    for name in ("-lead", "all", "1d", "15m", "morning", "dry-run", "nul", "com1", "lpt9", "today", "ok\n"):
+        p = run(home, "accounts", "add", name, "a@a.example")
+        assert p.returncode == 2, (name, p.stdout, p.stderr)
+    assert not (home / ".rahu" / "accounts.json").exists()
+    ok(run(home, "accounts", "add", "work-2", "a@a.example"))
+
+
+def test_corrupt_registry_is_a_clean_error(home):
+    (home / ".rahu").mkdir()
+    for bad in ("{not json", "[1,2]", '{"work": 5}', '"str"'):
+        (home / ".rahu" / "accounts.json").write_text(bad)
+        for args in (("accounts", "list"), ("--account", "x", "stats"), ("doctor",)):
+            p = run(home, *args)
+            assert p.returncode == 2 and "Traceback" not in p.stderr, (bad, args, p.returncode, p.stderr)
+            assert "unreadable" in p.stderr, p.stderr
+
+
+def test_corrupt_db_is_reported_not_a_crash(home):
+    two_accounts(home)
+    db = home / ".rahu" / "accounts" / "work" / "memory.db"
+    db.parent.mkdir(parents=True)
+    db.write_bytes(b"this is not a sqlite database" * 20)
+    p = ok(run(home, "accounts", "list"))
+    row = next(a for a in json.loads(p.stdout)["accounts"] if a["name"] == "work")
+    assert "db_error" in row and row["facts"] == 0, row
+    assert "Traceback" not in run(home, "doctor").stderr
+
+
+def _weight(home, key):
+    with sqlite3.connect(home / ".rahu" / "memory.db") as c:
+        w = c.execute("SELECT weight FROM facts WHERE key=?", (key,)).fetchone()[0]
+    c.close()
+    return w
+
+
+def test_add_keeps_weight_unless_given(home):
+    ok(run(home, "add", "--kind", "pref", "--key", "k", "--text", "v1", "--weight", "2.5"))
+    ok(run(home, "add", "--kind", "pref", "--key", "k", "--text", "v2"))  # no --weight: keep 2.5
+    assert json.loads(ok(run(home, "recall", "--kind", "pref")).stdout)["facts"][0]["text"] == "v2"
+    assert _weight(home, "k") == 2.5
+    ok(run(home, "add", "--kind", "pref", "--key", "k", "--text", "v3", "--weight", "0.5"))
+    assert _weight(home, "k") == 0.5
+    ok(run(home, "add", "--kind", "pref", "--key", "fresh", "--text", "new"))
+    assert _weight(home, "fresh") == 1.0
+
+
+def test_recall_max_chars_is_a_real_cap(home):
+    nasty = 'He said "hi"\n' * 60  # quotes and newlines escape to longer JSON
+    ok(run(home, "add", "--kind", "voice", "--key", "a", "--text", nasty))
+    ok(run(home, "add", "--kind", "voice", "--key", "b", "--text", "plain " * 80))
+    for cap in (150, 300, 600):
+        out = ok(run(home, "recall", "--kind", "voice", "--max-chars", str(cap))).stdout
+        facts_json = json.dumps(json.loads(out)["facts"], ensure_ascii=False)
+        assert len(facts_json) <= cap, (cap, len(facts_json))
+        assert json.loads(out)["chars"] == len(facts_json), (json.loads(out)["chars"], len(facts_json))
+
+
+def test_forget_semantics(home):
+    ok(run(home, "add", "--kind", "pref", "--key", "k", "--text", "v"))
+    p = ok(run(home, "forget", "--kind", "pref", "--key", "nope"))  # idempotent: workflows forget stale keys
+    assert json.loads(p.stdout)["deleted"] == 0 and "no matching fact" in p.stderr
+    assert json.loads(ok(run(home, "forget", "--kind", "pref", "--key", "k")).stdout)["deleted"] == 1
+    assert run(home, "forget").returncode != 0
+    p = ok(run(home, "forget", "--id", "0"))  # --id 0 is "given", not "missing"
+    assert json.loads(p.stdout)["deleted"] == 0
+
+
+def test_connections_are_closed(home):
+    # In-process on purpose: a child process exiting would close the handle for us. A leaked
+    # handle keeps the file locked on Windows, so the delete below would fail there.
+    from importlib.machinery import SourceFileLoader
+    mod = SourceFileLoader("store_conn", str(STORE)).load_module()
+    os.environ["RAHU_MEMORY_DB"] = str(home / "conn.db")
+    try:
+        with mod._conn() as c:
+            c.execute("INSERT INTO facts(kind,key,text,updated) VALUES('pref','k','v',1)")
+        try:
+            c.execute("SELECT 1")
+            raise AssertionError("connection still open after the with-block")
+        except Exception as e:  # sqlite3.ProgrammingError: Cannot operate on a closed database.
+            assert "closed" in str(e), e
+        with mod._conn() as c2:  # and the write was committed
+            assert c2.execute("SELECT COUNT(*) FROM facts").fetchone()[0] == 1
+    finally:
+        os.environ.pop("RAHU_MEMORY_DB", None)
+
+
+def test_legacy_migration_moves_the_profile(home):
+    import shutil
+    legacy = ROOT / ".claude" / "memory" / "memory.db"
+    assert not legacy.exists(), "unexpected real legacy db in the repo"
+    src = home / "seed.db"
+    c = sqlite3.connect(src)
+    c.execute("CREATE TABLE facts(id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, key TEXT NOT NULL, "
+              "text TEXT NOT NULL, source TEXT, weight REAL DEFAULT 1.0, updated REAL NOT NULL, embedding TEXT, UNIQUE(kind,key))")
+    c.execute("INSERT INTO facts(kind,key,text,updated) VALUES('voice','k','legacy fact',1)")
+    c.commit()
+    c.close()
+    try:
+        shutil.copy2(src, legacy)
+        out = json.loads(ok(run(home, "recall", "--kind", "voice")).stdout)
+        assert [f["text"] for f in out["facts"]] == ["legacy fact"], out
+        assert not legacy.exists() and (home / ".rahu" / "memory.db").exists()
+    finally:
+        legacy.unlink(missing_ok=True)
+
+
+def test_doctor_requires_hooks_to_be_registered(home):
+    two_accounts(home)
+    out = run(home, "doctor").stdout
+    live = ROOT / ".claude" / "settings.json"
+    assert ("✓ send-guard registered" in out) == live.exists(), out
+    # a settings.json with no hooks must NOT count as registered
+    from importlib.machinery import SourceFileLoader
+    mod = SourceFileLoader("store_mod", str(STORE)).load_module()
+    empty = home / "settings.json"
+    empty.write_text('{"hooks": {}}')
+    assert not mod._hook_registered(empty, "pre-send-guard")
+    empty.write_text("not json")
+    assert not mod._hook_registered(empty, "pre-send-guard")
+    assert mod._hook_registered(ROOT / ".claude" / "settings.example.json", "pre-send-guard")
 
 
 if __name__ == "__main__":

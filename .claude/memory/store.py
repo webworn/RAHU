@@ -66,9 +66,11 @@ All writes are idempotent on (kind,key): re-adding the same key UPDATES the fact
 """
 
 import argparse
+import contextlib
 import json
 import os
 import re
+import shutil
 import sqlite3
 import sys
 import time
@@ -101,7 +103,14 @@ def _db_path():
 # off that file too, so it is deleted when the last account is removed.
 # --------------------------------------------------------------------------- #
 
-ACCOUNT_NAME_RE = re.compile(r"^[a-z0-9-]{1,32}$")
+ACCOUNT_NAME_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,31}")  # use with fullmatch; no leading '-'
+# Names a command line could read as something else (`/briefing morning`, `/label dry-run`),
+# plus Windows device names, which cannot be directory names there.
+RESERVED_NAMES = frozenset(
+    {"all", "morning", "evening", "today", "tomorrow", "dry-run", "dryrun", "help",
+     "con", "prn", "aux", "nul"}
+    | {f"com{i}" for i in range(1, 10)} | {f"lpt{i}" for i in range(1, 10)})
+_DURATION_RE = re.compile(r"\d+[smhdw]")  # 15m, 1d, 2h ... are time windows, not names
 EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 DATA_CMDS = ("add", "recall", "list", "forget", "stats", "reindex")
 
@@ -120,7 +129,17 @@ def _account_db(name):
 
 def _load_accounts():
     p = _registry_path()
-    return json.loads(p.read_text()) if p.exists() else {}
+    if not p.exists():
+        return {}
+    try:
+        accts = json.loads(p.read_text(encoding="utf-8"))
+        if not isinstance(accts, dict) or not all(
+                isinstance(k, str) and isinstance(v, str) for k, v in accts.items()):
+            raise ValueError("expected a JSON object of name -> email")
+    except (OSError, ValueError) as e:  # JSONDecodeError / UnicodeDecodeError are ValueErrors
+        _die(f"account registry {p} is unreadable ({e}). Fix or delete it, then re-add your "
+             "accounts with: store.py accounts add <name> <email> (learned profiles are kept).")
+    return accts
 
 
 def _save_accounts(accts):
@@ -130,7 +149,7 @@ def _save_accounts(accts):
         return
     p.parent.mkdir(parents=True, exist_ok=True)
     tmp = p.with_suffix(".tmp")
-    tmp.write_text(json.dumps(accts, indent=2))
+    tmp.write_text(json.dumps(accts, indent=2), encoding="utf-8")
     os.replace(tmp, p)  # atomic: a crash never leaves a half-written registry
 
 
@@ -162,13 +181,17 @@ def _signed_in(email):
 
 
 def _fact_count(db):
+    """Number of facts; 0 for a missing/empty DB; None when the file is not a readable DB."""
     if not db.exists():
         return 0
-    with sqlite3.connect(db) as c:
-        try:
-            return c.execute("SELECT COUNT(*) FROM facts").fetchone()[0]
-        except sqlite3.OperationalError:
-            return 0
+    try:
+        with contextlib.closing(sqlite3.connect(db)) as c:
+            try:
+                return c.execute("SELECT COUNT(*) FROM facts").fetchone()[0]
+            except sqlite3.OperationalError:  # no facts table yet
+                return 0
+    except sqlite3.DatabaseError:  # "file is not a database" and friends
+        return None
 
 
 def _team_block(name, email):
@@ -190,8 +213,11 @@ def cmd_accounts(a):
 
     if a.action == "add":
         name, email = a.name, a.email
-        if name == "all" or not ACCOUNT_NAME_RE.match(name):
-            _die(f"bad account name {name!r}: use 1-32 of a-z 0-9 - ('all' is reserved)")
+        if not ACCOUNT_NAME_RE.fullmatch(name):
+            _die(f"bad account name {name!r}: use 1-32 of a-z 0-9 - (not starting with '-')")
+        if name in RESERVED_NAMES or _DURATION_RE.fullmatch(name):
+            _die(f"bad account name {name!r}: reserved (commands read it as an argument, or "
+                 "Windows treats it as a device name) - pick another, e.g. 'work' or 'personal'")
         if not EMAIL_RE.match(email):
             _die(f"bad email {email!r}")
         if name in accts:
@@ -207,7 +233,7 @@ def cmd_accounts(a):
                 _die(f"account {name!r} already has a profile at {db}; refusing to overwrite it")
             db.parent.mkdir(parents=True, exist_ok=True)
             # sqlite backup, not a file copy: it carries un-checkpointed WAL writes too.
-            with sqlite3.connect(src) as s, sqlite3.connect(db) as d:
+            with contextlib.closing(sqlite3.connect(src)) as s, contextlib.closing(sqlite3.connect(db)) as d:
                 s.backup(d)
         accts[name] = email
         _save_accounts(accts)
@@ -215,9 +241,14 @@ def cmd_accounts(a):
                           "adopted": bool(a.adopt)}))
 
     elif a.action == "list":
-        print(json.dumps({"accounts": [
-            {"name": n, "email": e, "facts": _fact_count(_account_db(n)), "signed_in": _signed_in(e)}
-            for n, e in accts.items()]}))
+        rows = []
+        for n, e in accts.items():
+            facts = _fact_count(_account_db(n))
+            row = {"name": n, "email": e, "facts": facts or 0, "signed_in": _signed_in(e)}
+            if facts is None:
+                row["db_error"] = f"{_account_db(n)} is not a readable database"
+            rows.append(row)
+        print(json.dumps({"accounts": rows}))
 
     elif a.action == "remove":
         if a.name not in accts:
@@ -260,13 +291,26 @@ def _migrate_legacy():
     db = _default_db_path()
     if db.exists() or not _LEGACY_DB.exists():
         return
-    import shutil
-    db.parent.mkdir(parents=True, exist_ok=True)
-    for suffix in ("", "-wal", "-shm"):
-        src = Path(str(_LEGACY_DB) + suffix)
-        if src.exists():
-            shutil.move(str(src), str(Path(str(db) + suffix)))  # shutil: may cross devices
-    print(f"[rahu] moved your learned profile out of the repo → {db}", file=sys.stderr)
+    copied = []
+    try:
+        db.parent.mkdir(parents=True, exist_ok=True)
+        # Copy ALL files first, delete the originals only after: a failure half way (locked
+        # file, race with a parallel agent) can never split the profile or lose WAL writes.
+        for suffix in ("", "-wal", "-shm"):
+            src = Path(str(_LEGACY_DB) + suffix)
+            if src.exists():
+                dst = Path(str(db) + suffix)
+                shutil.copy2(src, dst)
+                copied.append((src, dst))
+        for src, _ in copied:
+            src.unlink()
+    except OSError as e:
+        for _, dst in copied:  # undo the partial copy; the legacy files are still intact
+            dst.unlink(missing_ok=True)
+        print(f"[rahu] could not move your profile out of the repo ({e}); it stays at "
+              f"{_LEGACY_DB} and will be retried next run", file=sys.stderr)
+        return
+    print(f"[rahu] moved your learned profile out of the repo -> {db}", file=sys.stderr)
 
 # --------------------------------------------------------------------------- #
 # storage
@@ -315,16 +359,26 @@ def _migrate_schema(c):
     c.commit()  # persist the bump + DDL even for otherwise read-only callers
 
 
+@contextlib.contextmanager
 def _conn():
+    """`with _conn() as c:` commits on success, rolls back on error, and always CLOSES
+    (sqlite3's own `with` only commits, leaving the file handle open - a lock on Windows)."""
     db = _db_path()  # resolved per call so a late-set RAHU_MEMORY_DB is honored
     db.parent.mkdir(parents=True, exist_ok=True)
     # busy_timeout + WAL so the workflow fan-out (parallel()/pipeline() spawns many
     # agents that each `store.py add` at once) doesn't hit "database is locked".
     c = sqlite3.connect(db, timeout=5.0)
-    c.execute("PRAGMA journal_mode=WAL")
-    c.execute("PRAGMA busy_timeout=5000")
-    _migrate_schema(c)
-    return c
+    try:
+        c.execute("PRAGMA journal_mode=WAL")
+        c.execute("PRAGMA busy_timeout=5000")
+        _migrate_schema(c)
+        yield c
+        c.commit()
+    except BaseException:
+        c.rollback()
+        raise
+    finally:
+        c.close()
 
 
 # --------------------------------------------------------------------------- #
@@ -388,6 +442,9 @@ WEIGHT_MAX = 3.0        # --weight is blended (s*2 + weight*0.3 + ...); unbounde
 def cmd_add(a):
     if len(a.text) > MAX_FACT_CHARS:
         a.text = a.text[: MAX_FACT_CHARS - 1].rstrip() + "…"
+    weight_given = a.weight is not None
+    if not weight_given:
+        a.weight = 1.0  # default for a NEW fact; an existing fact keeps its weight
     if not (0.0 <= a.weight <= WEIGHT_MAX):
         clamped = min(WEIGHT_MAX, max(0.0, a.weight))
         print(f"[rahu] --weight {a.weight} out of [0, {WEIGHT_MAX}] — clamped to {clamped}",
@@ -403,10 +460,11 @@ def cmd_add(a):
             VALUES(?,?,?,?,?,?,NULL)
             ON CONFLICT(kind,key) DO UPDATE SET
                 text=excluded.text, source=excluded.source,
-                weight=excluded.weight, updated=excluded.updated,
+                weight=CASE WHEN ? THEN excluded.weight ELSE facts.weight END,
+                updated=excluded.updated,
                 embedding=CASE WHEN facts.text=excluded.text THEN facts.embedding ELSE NULL END
             """,
-            (a.kind, a.key, a.text, a.source, a.weight, time.time()),
+            (a.kind, a.key, a.text, a.source, a.weight, time.time(), 1 if weight_given else 0),
         )
     print(json.dumps({"ok": True, "kind": a.kind, "key": a.key}))
 
@@ -462,10 +520,15 @@ def cmd_recall(a):
         budget = a.max_chars - used - overhead - sep
         if budget <= 0:
             break
-        if len(text) > budget:  # truncate an oversized fact to fit rather than skip it
-            text = text[: max(0, budget - 1)].rstrip() + "…"
+        def enc(t):  # length of t as it appears inside the JSON string
+            return len(json.dumps(t, ensure_ascii=False)) - 2
+        if enc(text) > budget:  # truncate an oversized fact to fit rather than skip it
+            cut = max(0, budget - 1)
+            while cut > 0 and enc(text[:cut].rstrip() + "…") > budget:
+                cut -= 1  # escapes (quotes, newlines) make the encoded form longer
+            text = text[:cut].rstrip() + "…" if cut > 0 else ""
         chunk["text"] = text
-        used += sep + overhead + len(text)
+        used += sep + overhead + enc(text)
         out.append(chunk)
     print(json.dumps({"facts": out, "chars": used, "semantic": semantic_used}, ensure_ascii=False))
 
@@ -485,13 +548,15 @@ def cmd_list(a):
 
 def cmd_forget(a):
     with _conn() as c:
-        if a.id:
-            c.execute("DELETE FROM facts WHERE id=?", (a.id,))
+        if a.id is not None:
+            n = c.execute("DELETE FROM facts WHERE id=?", (a.id,)).rowcount
         elif a.kind and a.key:
-            c.execute("DELETE FROM facts WHERE kind=? AND key=?", (a.kind, a.key))
+            n = c.execute("DELETE FROM facts WHERE kind=? AND key=?", (a.kind, a.key)).rowcount
         else:
             sys.exit("forget needs --id OR (--kind AND --key)")
-    print(json.dumps({"ok": True}))
+    if n == 0:  # still exit 0: workflows forget idempotently (a stale failcount may be gone)
+        print("[rahu] forget: no matching fact", file=sys.stderr)
+    print(json.dumps({"ok": True, "deleted": n}))
 
 
 def cmd_stats(a):
@@ -532,6 +597,18 @@ def cmd_reindex(a):
                       "candidates": fixed + skipped}))
 
 
+def _hook_registered(settings, script):
+    """True if settings.json parses and registers a hook command naming `script`."""
+    try:
+        data = json.loads(settings.read_text(encoding="utf-8"))
+        hooks = data.get("hooks", {})
+        return any(script in h.get("command", "")
+                   for entries in hooks.values() if isinstance(entries, list)
+                   for e in entries for h in e.get("hooks", []))
+    except (OSError, ValueError, AttributeError, TypeError):
+        return False
+
+
 def cmd_doctor(a):
     """First-run preflight. Catches the confusing failures BEFORE the user hits them:
     a missing `uvx` (the .mcp.json server can't start), unset OAuth vars (it starts but
@@ -560,7 +637,12 @@ def cmd_doctor(a):
         home = _rahu_home()
         chk(os.access(home, os.W_OK), f"memory home writable ({home})",
             f"check permissions on {home}", core_blockers)
-        n = sum(_fact_count(_account_db(x)) for x in accts)
+        counts = {x: _fact_count(_account_db(x)) for x in accts}
+        for x, cnt in counts.items():
+            if cnt is None:
+                chk(False, f"{x} memory database readable ({_account_db(x)})",
+                    "the file is corrupt: move it aside and re-run /learn " + x, core_blockers)
+        n = sum(cnt or 0 for cnt in counts.values())
     else:
         try:
             with _conn() as c:
@@ -582,7 +664,7 @@ def cmd_doctor(a):
         for name in ([a.account] if a.account else list(accts)):
             email = accts[name]
             signed = _signed_in(email)
-            facts = _fact_count(_account_db(name))
+            facts = _fact_count(_account_db(name)) or 0
             chk(signed, f"{name} <{email}> — {'signed in' if signed else 'not signed in'}",
                 f"run /accounts signin {name} — and sign in as {email} in the browser",
                 workspace_gaps)
@@ -619,13 +701,12 @@ def cmd_doctor(a):
 
     print("\nSafety")
     settings = Path(__file__).resolve().parents[1] / "settings.json"
-    chk(settings.exists(), f"send-guard registered ({settings.name})",
+    chk(_hook_registered(settings, "pre-send-guard"), f"send-guard registered ({settings.name})",
         "the send-latch lives in settings.example.json and is INERT until you copy it:\n"
         "        cp .claude/settings.example.json .claude/settings.json\n"
         "      Until then nothing in RAHU blocks a send — only Claude Code's own prompting.")
     if multi:
-        guarded = settings.exists() and "account-guard" in settings.read_text()
-        chk(guarded, "account-guard registered (blocks the single-account claude.ai connectors)",
+        chk(_hook_registered(settings, "account-guard"), "account-guard registered (blocks the single-account claude.ai connectors)",
             "copy settings.example.json again (or merge its account-guard hook) into settings.json")
 
     print("\nOptional")
@@ -675,7 +756,7 @@ def main():
 
     a = sub.add_parser("add", parents=[acct]); a.add_argument("--kind", required=True)
     a.add_argument("--key", required=True); a.add_argument("--text", required=True)
-    a.add_argument("--source"); a.add_argument("--weight", type=float, default=1.0)
+    a.add_argument("--source"); a.add_argument("--weight", type=float, default=None)
     a.set_defaults(fn=cmd_add)
 
     r = sub.add_parser("recall", parents=[acct]); r.add_argument("--kind"); r.add_argument("--query")
