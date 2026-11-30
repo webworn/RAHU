@@ -33,8 +33,10 @@ Tasks connector (action items fall back to a Doc checklist or draft on that path
   `--account`), tag logs/results `[name]`; agents still never message each other.
 - **Guards** — `USER_GOOGLE_EMAIL` optional (unset = no silent default account); the
   account-guard hook denies the single-account claude.ai connectors in multi-account mode.
-- Tests: `tests/test_accounts.py`, `tests/test_team_workflows.mjs`. Not yet run against
-  real inboxes — fold into the live end-to-end item below.
+- Tests: `tests/test_accounts.py`, `tests/test_team_workflows.py` (static checks of the
+  workflow source; the earlier Node mock harness was removed). Two accounts have since
+  signed in and learned (`/learn`); `/label`, `/catchup`, `/briefing` still need a live
+  run — fold into the live end-to-end item below.
 
 ## ✅ Shipped (2026-07-22 performance batch, 13 units)
 
@@ -61,8 +63,10 @@ Tasks connector (action items fall back to a Doc checklist or draft on that path
 - **Session hook** — injects the (actually-written) `labelmap` instead of the dead `pref`
   kind; **preflights** — /learn runs doctor automatically, /label warns when
   `settings.json` (allowlist + send-latch) is missing.
-- **Mock workflow harness** (`tests/mock-workflow-harness.mjs`) — dry-runs any workflow
-  with scripted fake agents; used to verify all of the above control flow.
+- **Mock workflow harness** (was `tests/mock-workflow-harness.mjs`, removed with the Node
+  dependency) — dry-ran workflows with scripted fake agents. Its coverage of the
+  per-workflow control flow (cursors, poison cap, settle paths) is gone; the team-binding
+  part lives on as static checks in `tests/test_team_workflows.py`.
 
 (Earlier shipped batches and their corrections are preserved in git history — see the
 2026-07-09 and 2026-07-17 entries in prior revisions of this file.)

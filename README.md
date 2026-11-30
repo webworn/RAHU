@@ -55,6 +55,27 @@ This adds real Google Tasks, in-place Doc updates, and (always ask-gated) send.
 Every agent is wired for **both** families — see `TOOLNAMES.md`, the verified source of
 truth for every Google tool name RAHU uses.
 
+**Optional: let Claude create the OAuth client for you (Claude in Chrome).**
+Instead of clicking through Google Cloud Console yourself, Claude Code can drive your
+own Chrome ([docs](https://code.claude.com/docs/en/chrome)):
+
+1. Install the **Claude in Chrome** extension from <https://claude.ai/chrome> and sign in
+   to it with the **same claude.ai account** you use for Claude Code. Restart Chrome the
+   first time.
+2. In Claude Code run `/chrome` (or start with `claude --chrome`) and check it says
+   *connected*. If it says the extension isn't connected, restart Chrome and re-run `/chrome`.
+3. Ask: *"create a Google OAuth Desktop client for RAHU in a new Cloud project"*. Claude
+   opens Cloud Console in a new tab, enables the Gmail / Calendar / Drive / Docs / Tasks
+   APIs, sets up the consent screen (**External**, then **Publish app** → Production —
+   Google requires a homepage and privacy-policy URL to publish; the repo's GitHub page
+   works) and creates a **Desktop app** client.
+4. **You** type any Google password / 2-step code yourself — Claude never enters
+   passwords — and approve each setup step it asks about. Use the Google account that
+   should own the Cloud project (watch the account chooser: a Workspace account can be
+   blocked from Cloud Console until 2-step verification is on).
+5. The client secret is shown **once**. Claude saves the ID and secret into `.env`
+   (git-ignored) and your user environment variables; it should not print the secret in chat.
+
 **Check your setup any time:**
 ```bash
 python3 .claude/memory/store.py doctor    # or just run /doctor inside Claude Code
@@ -93,6 +114,61 @@ one account each, so RAHU blocks them once you add an account.
    /label work 1d       /briefing personal       /catchup all      ← all = each account separately, in turn
    /loop --interval 10m /label all 15m
    ```
+
+### Adding a Gmail account in a new session
+
+Every sign-in is a few steps, and the first one trips people up: Claude Code only passes
+`GOOGLE_OAUTH_CLIENT_ID` / `GOOGLE_OAUTH_CLIENT_SECRET` to the Google server **when the
+session starts**. A session that started without them can't sign anyone in (the
+authorization link contains the literal text `client_id=${GOOGLE_OAUTH_CLIENT_ID}`, and
+Google rejects it). So:
+
+1. **Put the OAuth values in `.env`** (git-ignored; copy the keys from the OAuth client):
+   ```
+   GOOGLE_OAUTH_CLIENT_ID=...apps.googleusercontent.com
+   GOOGLE_OAUTH_CLIENT_SECRET=GOCSPX-...
+   WORKSPACE_MCP_DEFAULT_TIMEZONE=Asia/Kolkata
+   ```
+   Leave `USER_GOOGLE_EMAIL` out.
+2. **Start a fresh session through the launcher**, which loads `.env` first:
+   ```powershell
+   cd <repo>
+   .\run-rahu.ps1        # blocked? powershell -ExecutionPolicy Bypass -File .\run-rahu.ps1
+   ```
+   (macOS/Linux: `set -a; . ./.env; set +a; claude`.) Setting Windows *user* environment
+   variables also works, but only for programs started afterwards from a fresh
+   Explorer/terminal — an already-open VS Code or Windows Terminal keeps the old environment.
+3. **Register and sign in the account** (one per Gmail / company address):
+   ```
+   /accounts add work you@company.com
+   ```
+   A browser tab opens (Chrome — see Windows notes) — pick **that exact account**; if
+   Google says the app isn't verified choose *Advanced → continue*. One consent covers
+   Gmail, Calendar, Tasks, Drive and Docs. If the tab doesn't open, copy the URL Claude
+   prints into any browser.
+4. **Confirm** with `/accounts list` (should say *signed in*) or `/doctor`, then teach it
+   the inbox: `/learn work`.
+5. Re-do step 3 with `/accounts signin <name>` any time a token is revoked or expires
+   (`invalid_grant`), always from a session started as in step 2.
+
+A company address whose Workspace admin blocks unverified apps can't sign in until the
+admin allows your OAuth client ID (Admin console → Security → API controls).
+
+### Windows notes
+
+- **`python3` / `uvx` not found.** RAHU's commands and hooks call `python3`. Windows' Store
+  alias for `python3` shadows the real one: turn it off (Settings → Apps → Advanced app
+  settings → App execution aliases) or put a `python3` shim that runs `py` on your PATH.
+  `uvx` comes with `uv` (`pip install --user uv`, or the astral installer); make sure
+  `uv.exe` / `uvx.exe` are on PATH.
+- **Sign-in page opens in the wrong browser.** Python opens your Windows *default*
+  browser. Set Chrome as default, or set a user variable
+  `BROWSER` = `"C:\Program Files\Google\Chrome\Application\chrome.exe" %s` (the launcher
+  does this when `BROWSER` is unset).
+- **Console encoding.** `store.py` forces UTF-8 output, so `/doctor`'s ✓/✗ marks print on
+  cp1252 consoles.
+- **Tests** (`python3 tests/test_accounts.py`, `python3 tests/test_team_workflows.py`) are
+  plain Python — no Node.js needed. They sandbox `HOME`/`USERPROFILE`.
 
 With two or more accounts, a command that doesn't name one stops and asks — RAHU never
 guesses. `/accounts list` shows who's signed in; `/accounts signin <name>` re-does a
@@ -158,8 +234,9 @@ workflows/   multi-step orchestration (briefing, catch-up, autopilot, learn, rec
 hooks/       session memory digest, the send-safety guard, the multi-account guard
 memory/      store.py — your local, private learning store
 ```
-Plus `TOOLNAMES.md` (the verified tool-name table — never guess a name) and
-`tests/mock-workflow-harness.mjs` (dry-runs any workflow with scripted fake agents).
+Plus `TOOLNAMES.md` (the verified tool-name table — never guess a name) and `tests/`
+(`test_accounts.py`, and `test_team_workflows.py`, which statically checks that every
+workflow binds its agents to one account's team).
 
 ---
 

@@ -22,6 +22,7 @@ def run(home, *args, stdin=None):
            if k not in ("RAHU_MEMORY_DB", "WORKSPACE_MCP_CREDENTIALS_DIR",
                         "GOOGLE_MCP_CREDENTIALS_DIR", "USER_GOOGLE_EMAIL")}
     env["HOME"] = str(home)
+    env["USERPROFILE"] = str(home)  # Windows: Path.home() ignores HOME, which would leak into the real ~/.rahu
     cmd = ["bash", str(GUARD)] if args and args[0] == "GUARD" else [sys.executable, str(STORE), *args]
     return subprocess.run(cmd, env=env, capture_output=True, text=True, input=stdin, cwd=ROOT)
 

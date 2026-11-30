@@ -650,7 +650,18 @@ def cmd_doctor(a):
     sys.exit(1 if core_blockers else 0)
 
 
+def _force_utf8_output():
+    # Windows consoles default to cp1252, which can't print the doctor's ✓/✗ marks
+    # (UnicodeEncodeError). Output is JSON/text for humans and agents; make it UTF-8.
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8", errors="replace")
+        except (AttributeError, ValueError):
+            pass
+
+
 def main():
+    _force_utf8_output()
     global _ACTIVE_DB
     # --account is accepted before OR after the subcommand (agents write both). The
     # subparser copy uses SUPPRESS so it can't overwrite a value given up front.
